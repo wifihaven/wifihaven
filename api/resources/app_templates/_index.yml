@@ -129,3 +129,11 @@ slugs:
   - vernier
   - virtual-nerd
   - follett-destiny
+  # #3019: weekly app-catalog pass (see evidence/classification-3019.md) —
+  # Reading Eggs (phonics/reading), GeeksforGeeks and Codecademy (coding
+  # education, same category as codehs/coddy/gdevelop), and Science Buddies
+  # (K-12 science-fair projects).
+  - readingeggs
+  - geeksforgeeks
+  - sciencebuddies
+  - codecademy

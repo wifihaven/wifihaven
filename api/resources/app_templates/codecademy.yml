@@ -1,0 +1,20 @@
+slug: codecademy
+name: Codecademy
+icon: "https://icons.duckduckgo.com/ip3/codecademy.com.ico"
+icon_type: url
+# Added from prod evidence (#3019: 2026-11-30 weekly app-catalog pass).
+# Codecademy, interactive coding lessons — same category as the
+# already-templated codehs/coddy/gdevelop/geeksforgeeks. Thin volume (16
+# hits, 1.1 MB over 30d, one real content host) — below the usual bar on
+# bytes alone, but kept for two reasons: the fetched page body contains
+# "codecademy"/"Codecademy" dozens of times (confirming real page content,
+# not a redirect stub — the <title> tag itself came back as odd
+# experiment-flag-looking strings like "Grid Loose"/"Checker Dense" on
+# different requests, apparently an A/B-test artifact unrelated to brand
+# identity, so the body check is what actually confirms this), and the
+# accompanying otel-rum.production-eks.codecademy.com telemetry host (NOT
+# included — browser RUM beacon, not content) only fires on a genuine
+# full page load, corroborating real session engagement rather than a bot
+# or prefetch hit. Revisit if volume stays this thin for several more passes.
+hosts:
+  - www.codecademy.com

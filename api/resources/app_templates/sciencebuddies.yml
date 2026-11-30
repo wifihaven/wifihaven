@@ -1,0 +1,19 @@
+slug: sciencebuddies
+name: Science Buddies
+icon: "https://icons.duckduckgo.com/ip3/sciencebuddies.org.ico"
+icon_type: url
+# Added from prod evidence (#3019: 2026-11-30 weekly app-catalog pass).
+# Science Buddies is a well-known K-12 science-fair project resource site.
+# Title verification was blocked by a Cloudflare bot challenge on www. (same
+# "Just a moment..." inconclusive-not-dead pattern as #2774/#2915's
+# rebrickable.com/coddy.tech) — brand identity here is otherwise unambiguous
+# from the self-descriptive domain name and subdomain shape. www./images.
+# answer on dedicated Cloudflare addresses (104.20.x/172.66.x) — ordinary
+# accepted Class 2 CDN risk.
+# Deliberately NOT included: tags.sciencebuddies.org, observed alongside the
+# other two but resolving to a separate AWS us-east-2 address block — same
+# server-side-tag-manager-relay shape as the sgtm.<apex> pattern from #2754/
+# #2998 (tracking relay, not content).
+hosts:
+  - www.sciencebuddies.org
+  - images.sciencebuddies.org
