@@ -1561,8 +1561,10 @@ end
 -- reads those maps on the cooperative tick and feeds one connection_attempt
 -- (allowed=false) per new (mac, destination) into the SAME conntrack batcher,
 -- so the existing /api/router/events retry queue + event_id dedup applies.
--- The kernel collapses retries into one map element per 60s window, so there
--- is no agent-side dedup. (Before #3014 the events came off `logread -f` via
+-- The kernel collapses retries into one map element per 60s window; the only
+-- agent-side dedup is drop_events' record of recent reports, which stops each
+-- policy apply (it recreates the table and empties the maps) from re-reporting
+-- every active blocked flow. (Before #3014 the events came off `logread -f` via
 -- the wifihaven-nflog-tail sidecar, which made the syslog ring the transport.)
 local drop_poll_int = tonumber(uci_get("drop_poll_interval", "5"))
 -- The shared conntrack event batcher (used by the drop-event poll) lives on ts so

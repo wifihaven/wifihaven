@@ -1108,7 +1108,7 @@
     {
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "title": "Blocked-traffic events by result",
-      "description": "sum by (result) (rate(drop_events_total[5m])) — result ∈ {emitted, unlabeled, map_full, read_failed} (#3014). The agent polls the router's wh_drop_seen4/6 nft maps, which every drop rule writes to, and turns each new (MAC, destination) element into one blocked connection_attempt. `emitted` is the normal series and tracks blocked traffic. `unlabeled` should stay at 0. `map_full` means a map hit its 256-element cap and new blocked flows went unrecorded until older ones expired; sustained, it is the signal to raise the cap. `read_failed` is expected only for the instant a policy apply recreates the table.",
+      "description": "sum by (result) (rate(drop_events_total[5m])) — result ∈ {emitted, unlabeled, map_full, read_failed} (#3014). The agent polls the router's wh_drop_seen4/6 nft maps, which every drop rule writes to, and turns each new (MAC, destination) element into one blocked connection_attempt. `emitted` is the normal series and tracks blocked traffic. `unlabeled` should stay at 0. `map_full` counts polls that found a map at its 256-element cap (one per full map per poll, so about once a second on the ws path), not lost flows; while it is non-zero, new blocked flows go unrecorded until older ones expire, and sustained it is the signal to raise the cap. `read_failed` is expected only for the instant a policy apply recreates the table.",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 128 },
       "id": 34,

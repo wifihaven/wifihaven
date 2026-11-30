@@ -283,6 +283,28 @@ describe("drop_events.poll (end to end over canned nft output)", function()
     assert.equal(0, #run(after_apply, state, { now = NOW + 20 }))
   end)
 
+  it("keeps its record of recent reports through a poll where no map could be read", function()
+    local state = {}
+    local out = {
+      [CMD4] = seen_json("wh_drop_seen4", {
+        { mac = "aa:bb:cc:11:22:33", ip = "1.2.3.4", code = 1, expires = 59, packets = 3 },
+      }),
+      [CMD6] = seen_json("wh_drop_seen6", {}),
+      [CMDR] = reasons_json({ [1] = "Paused" }),
+    }
+    assert.equal(1, #run(out, state))
+    -- Mid-apply: the table is being recreated and neither map lists.
+    run({}, state, { now = NOW + 5 })
+    local after_apply = {
+      [CMD4] = seen_json("wh_drop_seen4", {
+        { mac = "aa:bb:cc:11:22:33", ip = "1.2.3.4", code = 1, expires = 59, packets = 1 },
+      }),
+      [CMD6] = seen_json("wh_drop_seen6", {}),
+      [CMDR] = reasons_json({ [1] = "Paused" }),
+    }
+    assert.equal(0, #run(after_apply, state, { now = NOW + 6 }))
+  end)
+
   it("reports the flow again once a full map timeout has passed", function()
     local state = {}
     local out = {

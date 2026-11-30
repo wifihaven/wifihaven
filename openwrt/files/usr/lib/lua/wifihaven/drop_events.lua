@@ -213,12 +213,23 @@ end
 -- The reasons set is read only when there is something new to label, so a
 -- quiet poll is two `nft -j list` calls. ts is when the element was added:
 -- now - (timeout - expires).
+--
+-- state.reported remembers when each (mac, ip) was last reported. Every policy
+-- apply deletes and recreates the table, which empties the maps, so the next
+-- drop of a flow that is still blocked adds an element take_new rightly sees as
+-- new. Without this record each apply would re-report every active blocked
+-- flow. A (mac, ip) reported less than one map timeout ago is skipped, which is
+-- the window the map would have collapsed it into anyway. Entries older than
+-- the timeout are pruned, so the record never outgrows one timeout's worth of
+-- new elements.
 -- ---------------------------------------------------------------------------
 function M.poll(cfg)
   local state  = cfg.state
   local lookup = cfg.lookup_hostname or function(_) return nil end
   local report = cfg.on_result or function(_, _) end
   state.prev = state.prev or {}
+  state.reported = state.reported or {}
+  local window = 0
 
   local pending = {}
   for _, name in ipairs(MAPS) do
@@ -228,9 +239,22 @@ function M.poll(cfg)
     else
       if parsed.size and #parsed.elems >= parsed.size then report("map_full", 1) end
       state.prev[name] = state.prev[name] or {}
+      window = math.max(window, parsed.timeout or 0)
       for _, e in ipairs(M.take_new(state.prev[name], parsed.elems)) do
-        pending[#pending + 1] = { elem = e, timeout = parsed.timeout or 0 }
+        local key = e.mac .. "|" .. e.ip
+        local last = state.reported[key]
+        if not last or cfg.now - last >= (parsed.timeout or 0) then
+          pending[#pending + 1] = { elem = e, timeout = parsed.timeout or 0 }
+        end
       end
+    end
+  end
+  -- Skip the prune when no map could be read (window stays 0): that is the
+  -- moment an apply is recreating the table, and pruning then would forget
+  -- every flow and re-report them all on the next poll.
+  if window > 0 then
+    for key, t in pairs(state.reported) do
+      if cfg.now - t >= window then state.reported[key] = nil end
     end
   end
   if #pending == 0 then return end
@@ -251,6 +275,7 @@ function M.poll(cfg)
         reason   = reason,
         ts       = os.date("!%Y-%m-%dT%H:%M:%SZ", added),
       }))
+      state.reported[e.mac .. "|" .. e.ip] = cfg.now
       emitted = emitted + 1
     end
   end
