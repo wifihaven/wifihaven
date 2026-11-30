@@ -258,6 +258,54 @@ describe("drop_events.poll (end to end over canned nft output)", function()
     end
   end)
 
+  -- Review of #3022: every policy apply deletes and recreates the table, which
+  -- empties the maps, so the next drop of an ongoing blocked flow re-adds an
+  -- element that take_new rightly sees as new. That must not become a second
+  -- event inside the window the map itself would have collapsed it into.
+  it("does not re-report a flow that an apply re-added within the map timeout", function()
+    local state = {}
+    local first = {
+      [CMD4] = seen_json("wh_drop_seen4", {
+        { mac = "aa:bb:cc:11:22:33", ip = "1.2.3.4", code = 1, expires = 55, packets = 9 },
+      }),
+      [CMD6] = seen_json("wh_drop_seen6", {}),
+      [CMDR] = reasons_json({ [1] = "Paused" }),
+    }
+    assert.equal(1, #run(first, state))
+    -- 20s later an apply has recreated the table; the flow is still blocked.
+    local after_apply = {
+      [CMD4] = seen_json("wh_drop_seen4", {
+        { mac = "aa:bb:cc:11:22:33", ip = "1.2.3.4", code = 1, expires = 59, packets = 1 },
+      }),
+      [CMD6] = seen_json("wh_drop_seen6", {}),
+      [CMDR] = reasons_json({ [1] = "Paused" }),
+    }
+    assert.equal(0, #run(after_apply, state, { now = NOW + 20 }))
+  end)
+
+  it("reports the flow again once a full map timeout has passed", function()
+    local state = {}
+    local out = {
+      [CMD4] = seen_json("wh_drop_seen4", {
+        { mac = "aa:bb:cc:11:22:33", ip = "1.2.3.4", code = 1, expires = 59, packets = 1 },
+      }),
+      [CMD6] = seen_json("wh_drop_seen6", {}),
+      [CMDR] = reasons_json({ [1] = "Paused" }),
+    }
+    assert.equal(1, #run(out, state))
+    local later = {
+      [CMD4] = seen_json("wh_drop_seen4", {
+        { mac = "aa:bb:cc:11:22:33", ip = "1.2.3.4", code = 1, expires = 59, packets = 1 },
+      }),
+      [CMD6] = seen_json("wh_drop_seen6", {}),
+      [CMDR] = reasons_json({ [1] = "Paused" }),
+    }
+    -- The element went away in between (expired), then came back.
+    run({ [CMD4] = seen_json("wh_drop_seen4", {}), [CMD6] = seen_json("wh_drop_seen6", {}) },
+        state, { now = NOW + 61 })
+    assert.equal(1, #run(later, state, { now = NOW + 62 }))
+  end)
+
   it("only ever runs `nft -j list` on the wifihaven maps and set, never logread", function()
     local _, _, ran = run(outputs, {})
     assert.is_true(#ran > 0)
