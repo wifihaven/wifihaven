@@ -106,7 +106,7 @@ jobs:
     # sustained contention starved the router VMs' dnsmasq at boot (`udhcpc: no
     # lease` in the console logs) and blew the per-test timeouts across
     # unrelated subsystems — block-page redirect, nft set population,
-    # connection_event/nflog surfacing, IPv6 attribution. Run 29197627643
+    # connection_event/blocked-flow surfacing, IPv6 attribution. Run 29197627643
     # (2026-07-12) is the clean signal: apk and ipk both started at 15:25:03Z
     # and BOTH failed with that spread-timeout signature while Gate 3a (which
     # had already finished at 15:25:00Z) was not contending. Serializing gives

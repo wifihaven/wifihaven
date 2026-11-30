@@ -451,11 +451,11 @@ done
   || fail "expected 2 events per transport, got rest=$REST_PROJ"
 pass "ws and REST connection events landed identically via /api/logs"
 
-# ── 5a. #1122: nflog-synthesized blocked-MAC events end-to-end ────────────
+# ── 5a. #1122: synthesized blocked-MAC events end-to-end ──────────────────
 #
 # Server-side half of #1122 (router-side half lives in
 # scripts/e2e/scenarios_fake/test_blocked_mac_events.py, Gate 2). Simulates
-# the OpenWRT agent's nflog tail by POSTing a `connection_attempt` for each
+# the OpenWRT agent's drop-event poll (#3014) by POSTing a `connection_attempt` for each
 # MacBlockReason wire string with `allowed=false`, then reads them back via
 # `/api/logs?blocked=true` and `/api/connection-events/series`. If the API
 # ever stops accepting these reason strings — or stops surfacing them on
@@ -464,9 +464,9 @@ pass "ws and REST connection events landed identically via /api/logs"
 # Wire strings are pinned to MacBlockReason.asString in shared/Models.scala
 # and to render.lua's `comment "wh_drop:<mac>:<reason>"` emission. The Scala
 # side has PolicySnapshotMacDropAttributionSpec; the Lua side has
-# render_spec.lua's `drop rules carry log prefix + counter + comment` block.
+# render_spec.lua's `drop rules carry counter + comment and record the flow` block.
 # This step is the third leg — proving the API actually round-trips them.
-step "#1122: nflog-synthesized blocked-MAC events round-trip /api/logs?blocked=true"
+step "#1122: synthesized blocked-MAC events round-trip /api/logs?blocked=true"
 
 # Anchor event timestamps to "just now" so the default `hours=1` window
 # includes them on the staging API (which uses real wall-clock).
@@ -480,7 +480,7 @@ for i, r in enumerate(reasons):
     evs.append({
         'type': 'connection_attempt',
         'mac':  mac,
-        # nflog gives us the destination IP, not a hostname — match the
+        # a drop event may carry only the destination IP, not a hostname — match the
         # router agent's emission shape when DNS attribution is unavailable.
         'host':    {'type': 'ipv4', 'value': f'198.51.100.{10+i}'},
         'destIp':  f'198.51.100.{10+i}',

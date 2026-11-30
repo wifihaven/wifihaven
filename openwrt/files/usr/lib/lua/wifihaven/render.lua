@@ -979,6 +979,69 @@ function M.nft(snapshot, opts)
     return table.concat(out, "\n")
   end
 
+  -- #3014: blocked-traffic event maps. Every drop rule below is preceded by a
+  -- verdict-less rule that records the flow here:
+  --   `<predicate> add @wh_drop_seen4 { ether saddr . ip daddr : <code> }`
+  -- `add` does not refresh an existing element's timeout, so the kernel keeps
+  -- exactly one element per (mac, destination) for DROP_SEEN_TIMEOUT seconds,
+  -- with a counter of every dropped packet. The agent polls the maps
+  -- (drop_events.lua) and turns each new element into one connection_attempt
+  -- (allowed=false) event; <code> names the reason through the wh_drop_reasons
+  -- set emitted at the end of the table. This replaced the #1126 `log prefix`
+  -- + `logread -f` transport, which made the shared 128 KiB syslog ring the
+  -- carrier for these events: on 2026-11-23 one CheckedOut device filled half
+  -- of it.
+  --
+  -- DROP_SEEN_SIZE caps memory and the agent's per-poll cost (`nft -j list`
+  -- plus a JSON parse is linear in elements: ~36 ms at 256 on a GL-MT6000,
+  -- measured on #3014). A full map only stops recording new flows; the drop
+  -- is a separate rule and is never affected. The agent reads size and
+  -- timeout back from the map, so they are defined only here. Declared after
+  -- the #2381 escape hatch: a permissive ruleset has no drops to record, and
+  -- the agent does not poll while enforcement is disabled.
+  local DROP_SEEN_TIMEOUT = 60
+  local DROP_SEEN_SIZE    = 256
+  for _, m in ipairs({ { "wh_drop_seen4", "ipv4_addr" }, { "wh_drop_seen6", "ipv6_addr" } }) do
+    ind(string.format("map %s {", m[1]))
+    ind2(string.format("type ether_addr . %s : mark", m[2]))
+    ind2(string.format("size %d", DROP_SEEN_SIZE))
+    ind2("flags dynamic,timeout")
+    ind2(string.format("timeout %ds", DROP_SEEN_TIMEOUT))
+    ind2("counter")
+    ind("}")
+    emit("")
+  end
+  -- reason string -> code, assigned in emission order by drop_code(). Codes
+  -- only need to be stable within one render: every apply deletes and
+  -- recreates this table (prelude above), which empties the maps with it.
+  local drop_codes, drop_reasons = {}, {}
+  local function drop_code(reason)
+    local c = drop_codes[reason]
+    if not c then
+      drop_reasons[#drop_reasons + 1] = reason
+      c = #drop_reasons
+      drop_codes[reason] = c
+    end
+    return c
+  end
+  -- The code -> reason table the agent reads. An element comment carries the
+  -- reason string; the kernel caps a comment at 128 bytes, which every reason
+  -- fits inside because the drop rule's own `wh_drop:<mac>:<reason>` comment
+  -- (26 bytes longer) has the same cap.
+  local function emit_drop_reasons()
+    ind("set wh_drop_reasons {")
+    ind2("type mark")
+    if #drop_reasons > 0 then
+      ind2("elements = {")
+      for code, reason in ipairs(drop_reasons) do
+        out[#out + 1] = string.format("      %d comment \"%s\",", code, reason)
+      end
+      ind2("}")
+    end
+    ind("}")
+    emit("")
+  end
+
   -- blocked_macs: derived from per-device effective rules. The API server
   -- precomputes BlockRules.blocked from pause / time limit / schedule, so
   -- we just collect MACs whose effective rules.blocked == true.
@@ -1256,122 +1319,54 @@ function M.nft(snapshot, opts)
   end
   table.sort(carve_macs)
 
-  -- #1122/#1126: each drop is rendered as a pair of rules sharing one predicate
-  -- (see #1826/#1915 / `emit_drop` below):
-  --   `<predicate> update @wh_drop_log4 { ether saddr . ip daddr limit rate 1/minute burst 5 packets } log prefix "wh_drop:<mac>:<reason> "`
+  -- Each drop is rendered as a pair of rules sharing one predicate:
+  --   `<predicate> add @wh_drop_seen4 { ether saddr . ip daddr : <code> }`
   --   `<predicate> counter drop comment "wh_drop:<mac>:<reason>"`
-  -- (pre-#1826 this was a single `… log prefix … counter drop` rule; the LOG is
-  -- now on its own rule so a retry storm can't flood the kernel ring buffer,
-  -- while the drop stays unconditional. #1915 made the LOG gate a per-flow
-  -- (per-(mac,dst)) limiter set instead of a flat per-rule rate — see the
-  -- emit_drop comment below for why.)
-  -- The `log prefix` form writes to the kernel ring buffer (the LOG backend),
-  -- so the wifihaven-nflog-tail sidecar can read the dropped-packet records
-  -- straight off `logread -f` on stock OpenWRT — no NFLOG netlink consumer
-  -- (ulogd2) required. The agent then synthesizes connection_attempt events
-  -- with allowed=false + reason parsed from the prefix, closing the visibility
-  -- gap for forward-chain drops (which never get conntrack-confirmed and so
-  -- never reach the conntrack -E NEW watcher). The trailing space separates the
-  -- prefix token from the kernel's `IN=…` field block. `counter` stays for ops
-  -- debugging via `nft list ruleset`; the `comment` keeps the full
-  -- `wh_drop:<mac>:<reason>` legible there (and survives even if a future
-  -- kernel truncates a very long prefix).
+  -- The first records the flow for the agent's blocked-traffic events (#3014;
+  -- see the wh_drop_seen maps above). The drop stays an unconditional rule of
+  -- its own (#1826): in nftables a failing statement ends the rule, so if the
+  -- `add` sat on the drop rule a full map would stop the drop and leak the
+  -- block. On its own rule a failed `add` just falls through to the drop.
+  -- `counter` + the `comment` are the ops view via `nft list ruleset` and the
+  -- input to nft_drops.lua (which sums only commented+countered rules), so drop
+  -- counts stay exact.
   --
-  -- #1126: this replaces the original #1122 NFLOG netlink form
-  -- (`log ... group <N>`). NFLOG had no stock userspace consumer, so the
-  -- production reader could never be wired without pulling in ulogd2; logread is
-  -- already understood by the agent. The load-critical kernel backend is now
-  -- the syslog logger (kmod-nf-log / kmod-nf-log6) rather than the netlink
-  -- logger (kmod-nfnetlink-log); nft_log_dep_spec.sh enforces that coherence.
+  -- History: #1122 first emitted NFLOG (`log group`), which nothing on stock
+  -- OpenWrt reads; #1126 switched to `log prefix` read back off `logread -f`;
+  -- #1826/#1864/#1915 then rate-limited those lines to stop them flooding the
+  -- syslog ring. #3014 took the events off syslog entirely.
   --
-  -- We also build a per-MAC blockReason lookup so the prefix/comment on each
-  -- whole-MAC drop carries the MacBlockReason that the API server resolved
-  -- (Paused / Schedule / TimeLimit / Manual / Unmanaged). See
-  -- PolicySnapshotMacDropAttributionSpec for the wire-string contract.
-  -- #1826: a Schedule-blocked device that retry-storms 443 made the old
-  -- single-rule form (`… log prefix … counter drop`) emit one kernel-log line
-  -- per dropped packet — a ring-buffer flood that pegged wifihaven-agent and
-  -- wifihaven-dns-tail (load 4.3). We rate-limit the LOG, but the drop MUST
-  -- stay unconditional. An inline `limit rate … log … drop` would NOT achieve
-  -- that: in nftables a `limit` statement is a *match*, so packets exceeding the
-  -- rate fail the rule and fall through to `policy accept` — silently leaking
-  -- the block over budget. So each drop is split into TWO rules with the same
-  -- predicate: a rate-limited log rule (no verdict — over-budget packets just
-  -- skip the log and continue to the next rule) immediately followed by an
-  -- unconditional `counter drop`. The `log prefix` (the agent's nflog read
-  -- channel, parsed by nflog.lua off `logread`) lives on the log rule; the
-  -- `counter` + `wh_drop:` comment (ops view via `nft list ruleset` and the
-  -- nft_drops.lua attribution path, which sums only commented+countered rules)
-  -- live on the drop rule, so drop counts stay exact and unaffected by the rate
-  -- limit. The limit is per-rule, so each blocked MAC gets its own budget.
-  -- #1864: the original 10/second budget was still enough to dominate the
-  -- shared `logread` ring buffer when several MACs retry-storm at once — the
-  -- aggregate (10/s × N drop rules) evicted wifihaven-agent and dnsmasq lines
-  -- from the ring buffer, leaving the router undiagnosable during an incident.
-  -- That was first throttled harder (a flat 2/second per-rule limit), but —
-  --
-  -- #1915: a flat per-RULE `limit rate` is a single token bucket SHARED across
-  -- every flow that hits the rule. It conflates two needs the wh_drop LOG
-  -- serves: flood control (suppress retry STORMS) and event synthesis (the
-  -- agent's nflog tail needs ≥1 line per DISTINCT (mac,reason,dst) to emit a
-  -- blocked/paused connection_event). Once a storm drains the shared bucket,
-  -- the NEXT distinct flow's first packet is rate-limited away before the tail
-  -- reads it — so events silently stop synthesizing (Gate 2
-  -- test_paused_mac_https_traffic_surfaces_as_nflog_event hung; the regression
-  -- that took Master Router CD red ~2026-06-22 and blocked every router
-  -- publish, #1865 included).
-  --
-  -- Fix: gate the LOG with a PER-ELEMENT (per-flow) limiter instead — a
-  -- dynamic set keyed on (ether saddr . ip[6] daddr) with an embedded
-  -- `limit rate`. Each distinct (mac,dst) flow gets its OWN token bucket, so
-  -- the first packet of every distinct flow always logs (fresh bucket) and
-  -- synthesis is never starved; a storm to the SAME (mac,dst) drains only that
-  -- element's bucket and is suppressed, so the ring buffer stays usable. The
-  -- embedded limit is a match: when the bucket is empty the `update` expression
-  -- is false and the rule stops BEFORE the log (no verdict), falling through to
-  -- the unconditional `counter drop` on the next rule — enforcement and drop
-  -- counts are unchanged, exactly as the two-rule #1826 split guarantees. The
-  -- small burst headroom (5) is collapsed back to one event by the agent's own
-  -- per-(mac,reason,dst) dedup (nflog.new_dedup, 60s window). The two sets
-  -- (wh_drop_log4/6) are declared just above `chain wifihaven_block`.
-  --
-  -- Per-flow rate keyed on (mac,dst): 1/minute lines up with the agent's 60s
-  -- dedup window; burst 5 absorbs a couple of initial retransmits per flow
-  -- without flooding. Distinct flows are never throttled against each other.
-  local DROP_LOG_RATE = "limit rate 1/minute burst 5 packets"
-  -- LOG suffix for a family-constrained predicate ("ip" → v4 set, else v6).
-  local function log_suffix(family, mac, reason)
-    local set, key
+  -- The comment carries the per-MAC blockReason the API server resolved
+  -- (Paused / Schedule / TimeLimit / Manual / Unmanaged / CheckedOut /
+  -- DefaultDeny) for whole-MAC drops. See PolicySnapshotMacDropAttributionSpec
+  -- for the wire-string contract.
+  local function seen_suffix(family, reason)
     if family == "ip6" then
-      set, key = "wh_drop_log6", "ether saddr . ip6 daddr"
-    else
-      set, key = "wh_drop_log4", "ether saddr . ip daddr"
+      return string.format(" add @wh_drop_seen6 { ether saddr . ip6 daddr : %d }", drop_code(reason))
     end
-    return string.format(
-      " update @%s { %s %s } log prefix \"wh_drop:%s:%s \"",
-      set, key, DROP_LOG_RATE, mac, reason)
+    return string.format(" add @wh_drop_seen4 { ether saddr . ip daddr : %d }", drop_code(reason))
   end
   local function drop_suffix(mac, reason)
     return string.format(" counter drop comment \"wh_drop:%s:%s\"",
                          mac, reason)
   end
-  -- Emit the per-flow rate-limited log rule(s) then the unconditional drop
-  -- rule for one predicate. `family` is "ip", "ip6", or "any". "any" (the
-  -- family-agnostic whole-MAC drop, which has no daddr predicate) emits both a
-  -- v4 and a v6 log rule guarded by `meta nfproto` so each can read its
-  -- family's daddr into the (mac,dst) key, then one shared family-agnostic
-  -- drop. `predicate` is everything up to (but excluding) the log/drop suffix;
-  -- the log and drop rules share it verbatim so they match the same packets.
-  -- `predicate` is "" inside a #2901 carve chain, whose jump already matched
-  -- the MAC (emit_rule drops the suffix's leading space).
+  -- Emit the recording rule(s) then the unconditional drop rule for one
+  -- predicate. `family` is "ip", "ip6", or "any". "any" (the family-agnostic
+  -- whole-MAC drop, which has no daddr predicate) emits both a v4 and a v6
+  -- recording rule guarded by `meta nfproto` so each can read its family's
+  -- daddr into the (mac,dst) key, then one shared family-agnostic drop.
+  -- `predicate` is everything up to (but excluding) the suffix; both rules share
+  -- it verbatim so they match the same packets. `predicate` is "" inside a
+  -- #2901 carve chain, whose jump already matched the MAC (emit_rule drops the
+  -- suffix's leading space).
   local function emit_rule(s) ind2((s:gsub("^ ", ""))) end
   local function emit_drop(predicate, mac, reason, family)
     family = family or "any"
     if family == "any" then
-      emit_rule(predicate .. " meta nfproto ipv4" .. log_suffix("ip", mac, reason))
-      emit_rule(predicate .. " meta nfproto ipv6" .. log_suffix("ip6", mac, reason))
+      emit_rule(predicate .. " meta nfproto ipv4" .. seen_suffix("ip", reason))
+      emit_rule(predicate .. " meta nfproto ipv6" .. seen_suffix("ip6", reason))
     else
-      emit_rule(predicate .. log_suffix(family, mac, reason))
+      emit_rule(predicate .. seen_suffix(family, reason))
     end
     emit_rule(predicate .. drop_suffix(mac, reason))
   end
@@ -1382,25 +1377,6 @@ function M.nft(snapshot, opts)
       blocked_reason_by_mac[mac] = r.blockReason or "blocked"
     end
   end
-
-  -- #1915: per-flow wh_drop LOG limiter sets (see emit_drop above). Keyed on
-  -- (mac, dst) so each distinct blocked flow gets its own token bucket and logs
-  -- on first-seen (synthesis is never starved), while a retry storm to one flow
-  -- drains only that element's bucket. The short timeout bounds set memory and
-  -- keeps the limiter state alive across a storm (each `update` refreshes it); a
-  -- flow that resumes after the timeout logs fresh — a new visibility window.
-  ind("set wh_drop_log4 {")
-  ind2("type ether_addr . ipv4_addr")
-  ind2("flags dynamic,timeout")
-  ind2("timeout 2m")
-  ind("}")
-  emit("")
-  ind("set wh_drop_log6 {")
-  ind2("type ether_addr . ipv6_addr")
-  ind2("flags dynamic,timeout")
-  ind2("timeout 2m")
-  ind("}")
-  emit("")
 
   -- #2901: per-MAC carve chains, jumped to from wifihaven_block below. Rule
   -- order inside matches the base chain's: whole-MAC, extraBlocked v4/v6,
@@ -1485,15 +1461,12 @@ function M.nft(snapshot, opts)
   -- #1319: ga_suffix lets a globally-allowed host suppress the per-host /
   -- per-category drop. (Per-MAC extraAllowed carves happen in the carve
   -- chains, #421/#2901.)
-  -- #1645: `host:<host>` names the matched eb_<host> rule in the kernel
-  -- log line and the nft comment. Kernel `log prefix` is bounded by
-  -- NF_LOG_PREFIXLEN=128; with `wh_drop:<mac>:host:<host> ` the fixed
-  -- envelope is 31 chars, leaving 96 chars of headroom — comfortably above
-  -- any realistic hostname (RFC 1035 caps a single label at 63 chars and
-  -- typical extraBlocked apex hosts are < 30). If a pathologically long
-  -- CNAME ever surfaces, the kernel truncates silently and the nflog
-  -- parser sees a partial host; for now we accept that gracefully (the
-  -- drop still fires correctly — only the label is lossy).
+  -- #1645: `host:<host>` names the matched eb_<host> rule in the drop event's
+  -- reason and the nft comment. nft caps a comment at 128 characters and
+  -- rejects the whole file past that (checked with `nft -c` on OpenWrt 25.12 /
+  -- nft 1.1.6, #3014); `wh_drop:<mac>:host:` is 31 of them, leaving 97 for the
+  -- host. The wh_drop_reasons element comment is the bare reason, so it always
+  -- fits when the drop comment does.
   for _, p in ipairs(eb_pairs) do
     if not carve[p.mac] then
       emit_drop(string.format("ether saddr %s ip daddr @%s%s",
@@ -1790,6 +1763,7 @@ function M.nft(snapshot, opts)
     end
   end
 
+  emit_drop_reasons()
   emit("}")
   emit("")
 

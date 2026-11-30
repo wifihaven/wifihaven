@@ -11,8 +11,9 @@ This scenario drives both states through the real OpenWRT agent against the
 Gate-2 fake API and asserts, at the connection layer:
 
   1. Checked out — the client's forwarded traffic is dropped by a per-MAC
-     `wh_drop:<mac>:CheckedOut` rule (its counter rises and the kernel logs the
-     dropped flow under that prefix), and the blocked events the agent posts
+     `wh_drop:<mac>:CheckedOut` rule (its counter rises and the flow is recorded
+     in the wh_drop_seen4 map under the CheckedOut code, #3014), and the
+     blocked events the agent posts
      carry `reason = CheckedOut`.
   2. A host in `global.extraAllowed` (standing in for app.wifihaven.net) is
      still reachable from the blocked client, so a child can reach WifiHaven to
@@ -38,6 +39,7 @@ it for free.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -129,8 +131,8 @@ def _checked_out_drop_state(mac: str) -> bool | None:
 def _checked_out_drop_packets(mac: str) -> int:
     """Sum of `counter packets` across the CheckedOut drop rules for `mac`.
 
-    The log rules that precede each drop carry no counter, so only the drop
-    rules contribute (render.lua `drop_suffix`).
+    The seen-map rules that precede each drop carry no counter, so only the
+    drop rules contribute (render.lua `drop_suffix`).
     """
     needle = f"wh_drop:{norm_mac(mac)}:{CHECKED_OUT}"
     res = router_ssh("nft list chain inet wifihaven wifihaven_block", check=False, timeout=10)
@@ -140,18 +142,33 @@ def _checked_out_drop_packets(mac: str) -> int:
     return sum(int(n) for ln in lines for n in re.findall(r"counter packets (\d+)", ln))
 
 
-def _forward_drop_logged(mac: str, port: int) -> bool:
-    """True iff the kernel log has a `wh_drop:<mac>:CheckedOut` line for a flow
-    to `port`. That prefix is written only by the forward-chain log rule ahead of
-    the drop (render.lua `log_suffix`), and it is what the agent's nflog reader
-    turns into a blocked event, so this pins the forward-drop leg on its own.
+def _forward_drop_recorded(mac: str, dst_ips: list[str]) -> bool:
+    """True iff @wh_drop_seen4 holds (mac, ip) for one of `dst_ips` under the
+    CheckedOut code. Only the rule ahead of a forward-chain drop adds to that map
+    (render.lua `seen_suffix`), and it is what the agent's drop-event poll turns
+    into a blocked event (#3014), so this pins the forward-drop leg on its own.
+    Port 80/443 to these IPs is DNAT'd to the block page and never reaches the
+    drop, so an element here comes from the forwarded probe.
     """
-    needle = f"wh_drop:{norm_mac(mac)}:{CHECKED_OUT} "
-    res = router_ssh("logread", check=False, timeout=10)
-    return any(
-        needle.lower() in ln.lower() and f"DPT={port} " in ln
-        for ln in (res.stdout or "").splitlines()
-    )
+    res = router_ssh("nft -j list set inet wifihaven wh_drop_reasons", check=False, timeout=10)
+    codes = {}
+    for item in json.loads(res.stdout or "{}").get("nftables", []):
+        for e in (item.get("set") or {}).get("elem") or []:
+            inner = e.get("elem") if isinstance(e, dict) else None
+            if isinstance(inner, dict) and "comment" in inner:
+                codes[inner["comment"]] = int(inner["val"])
+    code = codes.get(CHECKED_OUT)
+    if code is None:
+        return False
+    res = router_ssh("nft -j list map inet wifihaven wh_drop_seen4", check=False, timeout=10)
+    for item in json.loads(res.stdout or "{}").get("nftables", []):
+        for pair in (item.get("map") or {}).get("elem") or []:
+            key, val = pair[0], pair[1]
+            concat = ((key.get("elem") or {}).get("val") or {}).get("concat") or []
+            if (len(concat) == 2 and concat[0].lower() == norm_mac(mac).lower()
+                    and concat[1] in dst_ips and int(val) == code):
+                return True
+    return False
 
 
 DNSMASQ_CONF = "/tmp/dnsmasq.d/wifihaven.conf"
@@ -194,8 +211,8 @@ def test_checked_out_device_is_blocked_and_check_in_unblocks(router, client, fak
     # Forwarded traffic is dropped. Ports 80/443 from a blocked MAC are
     # redirected to the router's block page rather than dropped, so drive a
     # port that is neither. The rule is whole-MAC, so its counter rising shows
-    # it is dropping this client's traffic; the kernel-log line below ties the
-    # drop to this 8080 flow. The allow-host probe above is the liveness anchor.
+    # it is dropping this client's traffic; the seen-map element below ties the
+    # drop to this flow. The allow-host probe above is the liveness anchor.
     other_v4 = dig_ipv4_answers(client, OTHER_HOST)
     assert other_v4, f"no A records for {OTHER_HOST}; cannot drive a forwarded flow"
     before = _checked_out_drop_packets(mac)
@@ -210,15 +227,15 @@ def test_checked_out_device_is_blocked_and_check_in_unblocks(router, client, fak
         description=f"wh_drop:{mac}:{CHECKED_OUT} counter rises past {before}",
     )
     wait_until(
-        lambda: True if _forward_drop_logged(mac, FORWARD_PORT) else None,
+        lambda: True if _forward_drop_recorded(mac, other_v4) else None,
         timeout_s=30, interval_s=2,
-        description=f"kernel log has wh_drop:{mac}:{CHECKED_OUT} for DPT={FORWARD_PORT}",
+        description=f"wh_drop_seen4 holds ({mac}, {other_v4}) under {CHECKED_OUT}",
     )
 
     # The blocked-flow events the agent posts carry the snapshot's reason. Two
-    # producers label a per-MAC block with blocked_reason[mac], nflog for the
-    # forward drop and conntrack for the block-page redirect, and events carry
-    # no port, so this accepts either; the kernel-log check above is what pins
+    # producers label a per-MAC block: the drop-map poll for the forward drop
+    # and conntrack (blocked_reason[mac]) for the block-page redirect. Events
+    # carry no port, so this accepts either; the seen-map check above is what pins
     # the forward drop. Filtering on the other host's IPs keeps the carved-out
     # allow-host flows out of the match.
     def _drop_event():

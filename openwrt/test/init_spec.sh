@@ -46,10 +46,11 @@ grep -q 'wifihaven-dns-tail' "$INIT" \
   && check "starts wifihaven-dns-tail sidecar" ok \
   || check "starts wifihaven-dns-tail sidecar" "not found"
 
-# 5c. nflog-tail sidecar must also be started (#1126 — blocked-flow visibility)
-grep -q 'wifihaven-nflog-tail' "$INIT" \
-  && check "starts wifihaven-nflog-tail sidecar" ok \
-  || check "starts wifihaven-nflog-tail sidecar" "not found"
+# 5c. #3014: blocked-flow events come from the nft drop maps the agent polls;
+# the logread-tailing nflog-tail sidecar is gone and must stay gone.
+grep -q 'nflog-tail' "$INIT" \
+  && check "does not start the removed nflog-tail sidecar" "still referenced" \
+  || check "does not start the removed nflog-tail sidecar" ok
 
 # 5d. sni-tail sidecar must also be started (#573 — SNI hostname attribution)
 grep -q 'wifihaven-sni-tail' "$INIT" \
@@ -62,15 +63,15 @@ grep -q 'procd_set_param respawn' "$INIT" \
   || check "sets procd_set_param respawn" "not found"
 
 # 6b. #1864: every instance must be niced BELOW dnsmasq (positive nice) so DNS
-# resolution wins the CPU under contention. There are five instances (agent,
-# dns-tail, sni-tail, nflog-tail, and the #1848 ws sidecar); each carries one
-# `procd_set_param nice`. The sni + ws instances are UCI-gated but still appear
-# unconditionally in the script text (the gate is runtime), so the static count
-# is 5.
+# resolution wins the CPU under contention. There are four instances (agent,
+# dns-tail, sni-tail, and the #1848 ws sidecar; #3014 removed nflog-tail); each
+# carries one `procd_set_param nice`. The sni + ws instances are UCI-gated but
+# still appear unconditionally in the script text (the gate is runtime), so the
+# static count is 4.
 NICE_COUNT=$(grep -c 'procd_set_param nice' "$INIT")
-[ "$NICE_COUNT" -eq 5 ] \
-  && check "all five instances set procd_set_param nice (count=$NICE_COUNT)" ok \
-  || check "all five instances set procd_set_param nice" "expected 5, got $NICE_COUNT"
+[ "$NICE_COUNT" -eq 4 ] \
+  && check "all four instances set procd_set_param nice (count=$NICE_COUNT)" ok \
+  || check "all four instances set procd_set_param nice" "expected 4, got $NICE_COUNT"
 
 # 6c. The nice value must be a POSITIVE integer (lower priority than dnsmasq's
 # default nice 0). A zero/negative value would not de-prioritise the agent.

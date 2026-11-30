@@ -6,7 +6,7 @@
 -- agent hands each outbound usage/events body to the sidecar by APPENDING one
 -- NDJSON frame line here; the sidecar DRAINS new complete lines by byte offset.
 -- The APPEND path is the same lock-free single-writer (agent) / single-reader
--- (sidecar) pattern the nflog spool uses. The EVICTION path is not: bounding the
+-- (sidecar) pattern the dns-tail cache uses. The EVICTION path is not: bounding the
 -- spool rewrites the file, which renumbers every byte offset in it including the
 -- reader's cursor in the other process. That rewrite is the one cross-process
 -- race here, and #2634 is what it cost — see the spool ledger below, which
@@ -308,10 +308,9 @@ end
 -- (`consumed > base + size`), and back again when the computed offset does not
 -- land on a line boundary.
 --
--- Descended from nflog.drain_file's offset-cursor pattern, but no longer the same
--- shape: nflog still treats a shrink as a rotation and restarts, which is right
--- for a spool nothing evicts from. This one is its own concern anyway, so it
--- stays self-contained rather than coupling ws to the nflog module.
+-- Descended from the old nflog.drain_file offset-cursor pattern (removed in
+-- #3014), which treated a shrink as a rotation and restarted; that suited a
+-- spool nothing evicted from, so this one has its own logic.
 function M.drain(path, state, open_fn)
   open_fn = open_fn or io.open
   state = state or {}

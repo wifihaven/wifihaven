@@ -1,7 +1,7 @@
 -- http_bounds.lua — curl timeout bounds for every agent HTTP call (#2785).
 --
 -- The agent's cooperative on_tick loop is single-fibered: the policy apply, the
--- usage flush, the event flush, the nflog drain and the metrics push all run in
+-- usage flush, the event flush, the drop-event poll and the metrics push all run in
 -- sequence inside one callback driven off a blocking read. Any synchronous call
 -- in there that can hang does not slow the agent down, it STOPS it — the same
 -- lesson #2719 recorded for the conntrack slow path, arrived at from the other

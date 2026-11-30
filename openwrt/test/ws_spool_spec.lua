@@ -5,7 +5,7 @@
 -- tmpfs spool (design §5.2: drain the existing bounded spools OUT to frames, no
 -- new UNbounded /tmp growth). The agent APPENDS one NDJSON frame line per body;
 -- the sidecar DRAINS new complete lines by byte offset (the same lock-free,
--- single-writer/single-reader pattern nflog uses — no cross-process rewrite
+-- single-writer/single-reader pattern the dns-tail cache uses — no cross-process rewrite
 -- race), and the writer self-bounds the file at a byte cap (oldest-first drop)
 -- so a wedged socket can never grow tmpfs without limit.
 --

@@ -81,14 +81,6 @@ M.sni_capture = "/tmp/wifihaven-sni.log"
 -- dns_metrics — the sidecar has no metrics registry of its own.
 M.sni_metrics = "/tmp/wifihaven-sni-metrics.txt"
 
--- nflog drop spool (#1126): wifihaven-nflog-tail tails `logread -f`, greps the
--- nft `log prefix "wh_drop:…"` forward-drop records, and appends them here; the
--- main agent drains new complete lines from this tmpfs spool on its cooperative
--- tick (nflog.drain_file) and synthesizes connection_attempt events. Same
--- own-the-blocking-read / tmpfs-IPC split as the dns-tail cache (#259), so the
--- agent never needs non-blocking I/O.
-M.nflog_drops = "/tmp/wifihaven-nflog.log"
-
 -- ── websocket sidecar IPC (#1848) ────────────────────────────────────────────
 -- The wifihaven-ws sidecar (ws_loop.lua) is a separate procd process from the
 -- main agent (which owns the conntrack loop). These three tmpfs files are the
@@ -97,7 +89,7 @@ M.nflog_drops = "/tmp/wifihaven-nflog.log"
 -- Outbound frame spool: the main agent APPENDS one NDJSON `{op,payload}` frame
 -- line per outbound usage/events body when ws is enabled; the sidecar DRAINS new
 -- complete lines by byte offset (ws_spool — same lock-free single-writer/single-
--- reader pattern as nflog_drops). Self-bounded at ws_spool_max_bytes (oldest-
+-- reader pattern as the dns-tail cache). Self-bounded at ws_spool_max_bytes (oldest-
 -- first drop) plus a copytruncate rotation belt.
 M.ws_outbound = "/tmp/wifihaven-ws-outbound.jsonl"
 

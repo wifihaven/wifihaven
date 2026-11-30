@@ -48,7 +48,7 @@ end)
 -- code paths that produce that key disagree on v6 spelling: dnsmasq's query log
 -- (and `conntrack -E/-L`) emit the COMPRESSED RFC 5952 form
 -- (`2607:f8b0:400f:801::2002`), but the kernel netfilter LOG action that drives
--- the nflog drop-visibility path (#1122) emits the FULLY-EXPANDED zero-padded
+-- the pre-#3014 nflog drop-visibility path (#1122) emitted the FULLY-EXPANDED zero-padded
 -- form (`2607:f8b0:400f:0801:0000:0000:0000:2002`). An exact-string lookup
 -- therefore misses for every *blocked* v6 flow and the connection_event records
 -- a bare literal instead of the resolved FQDN (#1793). canon_ip collapses both

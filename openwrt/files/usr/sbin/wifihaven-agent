@@ -31,7 +31,7 @@ local eb_refresh = require("wifihaven.eb_refresh")
 local metrics    = require("wifihaven.metrics")
 local usage      = require("wifihaven.usage")
 local conntrack  = require("wifihaven.conntrack")
-local nflog      = require("wifihaven.nflog")
+local drop_events = require("wifihaven.drop_events")
 local render     = require("wifihaven.render")
 local dns_log    = require("wifihaven.dns_log")
 local nft_drops  = require("wifihaven.nft_drops")
@@ -192,7 +192,7 @@ log.info("eb_refresh: blocklist members %s (eb_refresh_blocklists=%s); " ..
 local blocklist_max_bytes = tonumber(uci_get("blocklist_max_list_bytes", "10485760"))
 local activity_sample_int = tonumber(uci_get("activity_sample_int", "10"))
 -- #2024: idle-heartbeat cadence (seconds). The conntrack watcher's cooperative
--- timers (usage flush, the activity sampler above, policy tick, nflog drain,
+-- timers (usage flush, the activity sampler above, policy tick, drop-event poll,
 -- metrics) run inside on_tick, which was driven only by an incoming
 -- `conntrack -E -e NEW` line. On a quiet LAN (one device on a long-lived
 -- websocket/stream) no NEW events arrive, so on_tick stalled for minutes — the
@@ -203,7 +203,7 @@ local activity_sample_int = tonumber(uci_get("activity_sample_int", "10"))
 -- agent (microseconds of mono-diff early-returns, niced below dnsmasq), which
 -- keeps the activity sampler within ~1 s of its 10 s cadence.
 -- Sanitized AT THE SOURCE (#2620): conntrack.watch() has always re-sanitized its
--- own copy, but tick_int now also feeds nflog.pipeline_interval → nflog.due's
+-- own copy, but tick_int now also feeds drop_events.pipeline_interval → .due's
 -- `>=` arithmetic, where a non-numeric UCI value would be a nil compare (a hard
 -- error inside an un-pcall'd on_tick) and a '0' would collapse the ws-path
 -- cadence gate to "always". One sanitize here covers every consumer.
@@ -1282,20 +1282,17 @@ local ts = {
   eb_resweep          = false,
   last_ws_apply_run   = 0,  -- #1945: ws apply-on-push poll-of-disk cadence
   last_activity_sample = 0,
-  last_nflog_run      = 0,  -- #1126: nflog drop-spool drain cadence
-  -- #2620: the dedup sweep keeps the ORIGINAL nflog_int cadence even when the
-  -- drain itself drops to tick_int on the ws path. gc() walks every live (mac,
-  -- dst, host) entry, so it is the one part of this block whose cost scales
-  -- with traffic — no reason to pay it 5x more often (#1864: agent CPU must
-  -- stay out of dnsmasq's way).
-  last_nflog_gc       = 0,
+  last_drop_poll_run  = 0,  -- #3014: drop-map poll cadence
+  -- #3014: drop_events.poll's memory of the map elements it already reported,
+  -- per map. Bounded by the maps' own size cap.
+  drop_state          = {},
   -- Wall-clock anchor for usage report periodStart. Updated each time the usage
   -- timer fires; kept on os.time() because the API expects RFC3339 UTC, not a
   -- monotonic value. The "should this timer fire?" decision is monotonic
   -- (last_usage_run); the "what time range does this report cover?" is this.
   last_usage_wall_ts = os.time(),
   -- Shared conntrack event batcher, wired up by register_batcher once
-  -- conntrack.watch starts (#1126 nflog drain reuses it).
+  -- conntrack.watch starts (the #3014 drop-event poll reuses it).
   events_batcher     = nil,
   -- #2381 escape hatch. `enforcement_disabled_applied` is the flag value the
   -- last apply ran under; on_tick compares the live value against it and forces
@@ -1424,7 +1421,7 @@ do
   -- agent was still booting applies at once instead of waiting out ws_apply_int.
   ts.last_ws_apply_run      = 0
   ts.last_activity_sample   = mono
-  ts.last_nflog_run         = mono
+  ts.last_drop_poll_run     = mono
   -- #2381: record the flag value the startup apply just ran under, so the
   -- on_tick flag-change reconciler doesn't spuriously re-apply on its first pass.
   ts.enforcement_disabled_applied = enf_boot
@@ -1557,22 +1554,18 @@ function wh_frozen_lookup()
   return dns_log.frozen_resolver({ path = dns_cache_path, ttl = dns_cache_ttl })
 end
 
--- #1122/#1126: nflog tail. render.lua emits
---   `log prefix "wh_drop:<mac>:<reason> " counter drop`
--- on every forward-chain drop rule so dropped flows (which never reach the
--- postrouting confirm hook and so never emit IPCT_NEW, and are therefore
--- invisible to conntrack -E NEW) become visible to the agent. The
--- wifihaven-nflog-tail sidecar owns the blocking `logread -f`, greps the
--- wh_drop: records, and appends them to a tmpfs spool; here we drain that
--- spool non-blockingly on the cooperative tick and feed parsed events into the
--- SAME conntrack batcher, so the existing /api/router/events retry queue +
--- event_id dedup applies. The dedup is created once here (not per tick) so a
--- retry storm spanning ticks still collapses to one event per (mac, dst, host).
-local nflog_int    = tonumber(uci_get("nflog_poll_interval", "5"))
-local nflog_window = tonumber(uci_get("nflog_dedup_window", "60"))
-local nflog_state  = { offset = 0 }
-local nflog_dedup  = nflog.new_dedup({ window_seconds = nflog_window })
--- The shared conntrack event batcher (used by the nflog drain) lives on ts so
+-- #3014: blocked-traffic events. Forward-chain drops never reach the
+-- postrouting confirm hook, so they never emit IPCT_NEW and conntrack -E NEW
+-- cannot see them (#1103). render.lua precedes every drop rule with a rule
+-- that records the flow in the wh_drop_seen4/6 nft maps; drop_events.poll
+-- reads those maps on the cooperative tick and feeds one connection_attempt
+-- (allowed=false) per new (mac, destination) into the SAME conntrack batcher,
+-- so the existing /api/router/events retry queue + event_id dedup applies.
+-- The kernel collapses retries into one map element per 60s window, so there
+-- is no agent-side dedup. (Before #3014 the events came off `logread -f` via
+-- the wifihaven-nflog-tail sidecar, which made the syslog ring the transport.)
+local drop_poll_int = tonumber(uci_get("drop_poll_interval", "5"))
+-- The shared conntrack event batcher (used by the drop-event poll) lives on ts so
 -- on_tick captures it as one upvalue with the rest of the per-tick state (#1930).
 
 conntrack.watch({
@@ -1618,7 +1611,7 @@ conntrack.watch({
     local mono = clock.monotonic_seconds()
     local wall = os.time()
     -- #2620: one ws-health read per tick, shared by the policy-poll dormancy
-    -- gate and the events-flush/nflog-drain cadence below, so both see the same
+    -- gate and the events-flush/drop-event-poll cadence below, so both see the same
     -- ws_outbound.is_healthy answer within a tick.
     --
     -- This IS more sentinel reads than before, not fewer: the single prior call
@@ -2013,69 +2006,68 @@ conntrack.watch({
       end
     end
 
-    -- nflog drop-spool drain (#1126). The wifihaven-nflog-tail sidecar appends
-    -- the kernel's `wh_drop:` forward-drop records to a tmpfs spool; drain the
-    -- new complete lines non-blockingly and synthesize connection_attempt
-    -- (allowed=false) events. They go into the shared conntrack batcher
+    -- Drop-event poll (#3014; see drop_events.lua). List the wh_drop_seen4/6
+    -- maps and synthesize one connection_attempt (allowed=false) per element
+    -- not reported yet. They go into the shared conntrack batcher
     -- (events_batcher) so the same /api/router/events POST + retry queue +
     -- event_id dedup applies. Hostnames are attributed via the same dns-tail
-    -- cache the conntrack path uses (lookup_hostname), so a blocked flow surfaces
-    -- with a host, not a bare IP, whenever DNS attribution exists. A persistent
-    -- dedup (nflog_dedup) collapses retry storms across ticks.
+    -- cache the conntrack path uses (lookup_hostname), so a blocked flow
+    -- surfaces with a host, not a bare IP, whenever DNS attribution exists.
+    -- `drop_events_total{result}` counts emitted / unlabeled / map_full /
+    -- read_failed.
     --
-    -- #2620: nflog_int + the batcher's flush_int exist to bound HTTP REQUEST
-    -- volume (one POST /api/router/events per flush). While the ws link is
-    -- healthy the outbound tee spools those same bodies onto an already-open
+    -- #2620: drop_poll_int + the batcher's flush_int exist to bound HTTP
+    -- REQUEST volume (one POST /api/router/events per flush). While the ws link
+    -- is healthy the outbound tee spools those same bodies onto an already-open
     -- persistent socket instead, so the batching buys nothing there and costs
-    -- up to nflog_int + flush_int (15s) of drop→SPA latency. So on the ws path
-    -- this whole step runs on the agent's own tick_int (conntrack_tick_interval,
-    -- 1s) instead of nflog_int; on the HTTP fallback path the cadence is
-    -- today's, unchanged. The gate is the SHARED ws_outbound.is_healthy
-    -- predicate (via ws_link_healthy), so it cannot disagree with which
-    -- transport the events actually take.
+    -- up to drop_poll_int + flush_int (15s) of drop→SPA latency. So on the ws
+    -- path this whole step runs on the agent's own tick_int
+    -- (conntrack_tick_interval, 1s) instead of drop_poll_int; on the HTTP
+    -- fallback path the cadence is unchanged. The gate is the SHARED
+    -- ws_outbound.is_healthy predicate (via ws_link_healthy), so it cannot
+    -- disagree with which transport the events actually take.
     --
     -- The interval is NOT optional on the ws path. on_tick runs once per
     -- conntrack line — TICK_SENTINEL makes tick_int a FLOOR, not a ceiling — so
-    -- an ungated step would run per outbound flow, and the flush below ends in
-    -- ws_spool.append_bounded, which re-reads and (at the 1 MiB cap, the steady
-    -- state) rewrites the whole spool each call. Per-flow that is the #1864
-    -- dnsmasq-starvation class; per-second it is nothing, and #2620 only asks
-    -- for sub-second. (On a silent LAN on_tick itself arrives on the ~1s
-    -- TICK_SENTINEL, so this gate beats against it and the effective cadence is
-    -- occasionally ~2s. Well inside the "couple of seconds" bar, and it self-
-    -- corrects the moment there is real traffic.)
-    local drop_int = nflog.pipeline_interval(nflog_int, tick_int, ws_live)
-    if ts.events_batcher and nflog.due(mono, ts.last_nflog_run, drop_int) then
-      ts.last_nflog_run = mono
-      local lines = nflog.drain_file(paths.nflog_drops, nflog_state)
-      if #lines > 0 then
-        local idx = 0
-        nflog.run({
-          read_fn         = function() idx = idx + 1; return lines[idx] end,
+    -- an ungated step would run per outbound flow: two `nft -j list` forks per
+    -- flow, and a flush that ends in ws_spool.append_bounded, which re-reads
+    -- and (at the 1 MiB cap) rewrites the whole spool each call. Per-flow that
+    -- is the #1864 dnsmasq-starvation class; per-second it is ~12 ms at prod's
+    -- map sizes (measured on a GL-MT6000, #3014). (On a silent LAN on_tick
+    -- itself arrives on the ~1s TICK_SENTINEL, so this gate beats against it and
+    -- the effective cadence is occasionally ~2s.)
+    local drop_int = drop_events.pipeline_interval(drop_poll_int, tick_int, ws_live)
+    if ts.events_batcher and drop_events.due(mono, ts.last_drop_poll_run, drop_int) then
+      ts.last_drop_poll_run = mono
+      -- #2381: with enforcement disabled render emits no drops and no drop maps,
+      -- so there is nothing to poll (and polling would count read_failed).
+      if not ts.enforcement_disabled_applied then
+        drop_events.poll({
+          exec = function(cmd)
+            local pipe = io.popen(cmd .. " 2>/dev/null", "r")
+            if not pipe then return nil end
+            local out = pipe:read("*a")
+            pipe:close()
+            return out
+          end,
+          state           = ts.drop_state,
+          now             = wall,
           batcher         = ts.events_batcher,
-          dedup           = nflog_dedup,
           lookup_hostname = lookup_hostname,
+          on_result       = function(result, n)
+            metrics.inc_counter(mreg, "drop_events_total", { result = result }, n)
+          end,
         })
-        log.debug("nflog drain: processed %d spool line(s)", #lines)
-      end
-      -- Sweep dedup entries older than the window so `seen` can't grow
-      -- unbounded over a long-lived agent (one entry per (mac, dst, host)).
-      -- Deliberately still on nflog_int even when the step above runs at
-      -- tick_int — gc() walks every live entry, so it is the one part of this
-      -- block whose cost scales with traffic (#1864). See ts.last_nflog_gc.
-      if nflog.due(mono, ts.last_nflog_gc, nflog_int) then
-        ts.last_nflog_gc = mono
-        nflog_dedup.gc()
       end
       -- ws path: the batch is a spool append, not a request — flush it now
-      -- rather than waiting out flush_int. Sits here, NOT under `#lines > 0`:
-      -- the conntrack watcher feeds the SAME batcher (conntrack.lua
-      -- handle_flow → batcher.add), so a whole-MAC block (paused profile,
-      -- schedule, time limit) produces a blocked event with no nflog spool line
-      -- at all, and flushing only when there were lines would leave that whole
-      -- class waiting out flush_int. flush() is a no-op on an empty buffer and
-      -- does not touch the batcher's last_flush anchor, so the HTTP-path
-      -- cadence (batcher.tick at flush_int) is byte-for-byte unchanged.
+      -- rather than waiting out flush_int. Runs whether or not the poll above
+      -- found anything: the conntrack watcher feeds the SAME batcher
+      -- (conntrack.lua handle_flow → batcher.add), so blocked events can be
+      -- waiting even when no map element is new, and flushing only after a
+      -- productive poll would leave them waiting out flush_int. flush() is a
+      -- no-op on an empty buffer and does not touch the batcher's last_flush
+      -- anchor, so the HTTP-path cadence (batcher.tick at flush_int) is
+      -- byte-for-byte unchanged.
       if ws_live then ts.events_batcher.flush() end
     end
 

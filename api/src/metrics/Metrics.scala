@@ -400,6 +400,16 @@ object MetricGuard {
     // usage reports flowing or are they stacking up?" without grepping the ring-buffer syslog.
     "usage_queue_depth"                           -> Set("router_id", "installation_id"),
     "usage_post_total"                            -> Set("result", "router_id", "installation_id"),
+    // #3014 — blocked-traffic events from the router's nft drop maps
+    // (wh_drop_seen4/6), which replaced the syslog-tailing nflog sidecar.
+    // `result` is a fixed four-value enum: `emitted` (events handed to the
+    // batcher), `unlabeled` (a map element whose code was missing from
+    // wh_drop_reasons; steady state 0), `map_full` (a poll found a map at its
+    // 256-element cap, so new blocked flows went unrecorded until older ones
+    // expired) and `read_failed` (`nft -j list map` returned nothing usable,
+    // normal only for the instant an apply recreates the table). A sustained
+    // `map_full` rate is the signal to revisit the cap.
+    "drop_events_total"                           -> Set("result", "router_id", "installation_id"),
     // #2024 — idle-heartbeat stall indicator. The agent now drives its
     // cooperative timers (usage flush, activity sampler, …) on a wall-clock
     // heartbeat so on_tick fires even when conntrack is silent. This counter
