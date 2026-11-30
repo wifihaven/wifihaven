@@ -5,10 +5,11 @@ icon_type: url
 # Added from prod evidence (#3019: 2026-11-30 weekly app-catalog pass).
 # GeeksforGeeks is a CS-education/coding-tutorials site (title-confirmed:
 # "GeeksforGeeks | Your All-in-One Learning Portal"), same category as the
-# already-templated codehs/coddy/gdevelop. www./assets./media. each answer on
-# their own dedicated CloudFront distribution (distinct dNNNN.cloudfront.net
-# names per host — the accepted Class 2 pattern, same reasoning as
-# bricklink.yml/sportys.yml).
+# already-templated codehs/coddy/gdevelop. www./assets./media. each have
+# their own distinct CloudFront distribution name (dNNNN.cloudfront.net),
+# though all three land in the same 13.226.251.x /24 — the ordinary
+# accepted Class 2 CDN risk, same reasoning as bricklink.yml/sportys.yml
+# (distinct distribution per host, not literally dedicated addresses).
 # Deliberately NOT included: adapi. and cdnads. and utilapi. — all three
 # observed, but adapi./cdnads. are the site's own self-descriptive ad-serving
 # infra ("cdnads") and utilapi. is an unidentified ops API; cdnads. and

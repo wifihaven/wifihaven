@@ -6,15 +6,16 @@ icon_type: url
 # Codecademy, interactive coding lessons — same category as the
 # already-templated codehs/coddy/gdevelop/geeksforgeeks. Thin volume (16
 # hits, 1.1 MB over 30d, one real content host) — below the usual bar on
-# bytes alone, but kept for two reasons: the fetched page body contains
-# "codecademy"/"Codecademy" dozens of times (confirming real page content,
-# not a redirect stub — the <title> tag itself came back as odd
-# experiment-flag-looking strings like "Grid Loose"/"Checker Dense" on
-# different requests, apparently an A/B-test artifact unrelated to brand
-# identity, so the body check is what actually confirms this), and the
+# bytes alone, but kept because the page's real <title> is "Learn to Code -
+# for Free | Codecademy" (a naive regex match on the first pass's check
+# incorrectly matched inline SVG icon-pattern labels like "Grid Loose"/
+# "Checker Dense" instead, which only appear because they lack the page's
+# own title tag's `data-next-head` attribute — fixed during PR review) and
+# the body contains "codecademy"/"Codecademy" dozens of times. The
 # accompanying otel-rum.production-eks.codecademy.com telemetry host (NOT
-# included — browser RUM beacon, not content) only fires on a genuine
-# full page load, corroborating real session engagement rather than a bot
-# or prefetch hit. Revisit if volume stays this thin for several more passes.
+# included — browser RUM beacon, not content) is excluded for the usual
+# reason (telemetry, not content); no claim is made about when it fires.
+# Not a formal deferred item — the next scheduled app-catalog pass's own
+# traffic pull is the natural recheck if this stays this thin.
 hosts:
   - www.codecademy.com

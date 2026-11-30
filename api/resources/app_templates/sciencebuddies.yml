@@ -8,8 +8,8 @@ icon_type: url
 # "Just a moment..." inconclusive-not-dead pattern as #2774/#2915's
 # rebrickable.com/coddy.tech) — brand identity here is otherwise unambiguous
 # from the self-descriptive domain name and subdomain shape. www./images.
-# answer on dedicated Cloudflare addresses (104.20.x/172.66.x) — ordinary
-# accepted Class 2 CDN risk.
+# share the same Cloudflare anycast address pair (104.20.x/172.66.x) —
+# ordinary accepted Class 2 CDN risk, not dedicated addresses.
 # Deliberately NOT included: tags.sciencebuddies.org, observed alongside the
 # other two but resolving to a separate AWS us-east-2 address block — same
 # server-side-tag-manager-relay shape as the sgtm.<apex> pattern from #2754/
