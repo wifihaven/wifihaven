@@ -101,13 +101,12 @@ local function parse_rule(line)
     elseif w == "iifname" or w == "oifname" then
       rule.matches[#rule.matches + 1] = { k = w, name = need(1):gsub('"', "") }
       i = i + 2
-    elseif w == "update" then
-      -- `update @set { key limit ... }`: a per-flow log limiter. It sits only on
-      -- verdict-less log rules, so whether it matches never changes a verdict.
+    elseif w == "update" or w == "add" then
+      -- `update @set { key }` (accounting) / `add @wh_drop_seen4 { key : code }`
+      -- (#3014, records a dropped flow for the agent). Both sit only on
+      -- verdict-less rules, so whether they succeed (`add` fails when the map is
+      -- full) never changes a verdict.
       assert(need(1):sub(1, 1) == "@" and need(2):sub(1, 1) == "{", line)
-      i = i + 3
-    elseif w == "log" then
-      assert(need(1) == "prefix", line)
       i = i + 3
     elseif w == "counter" then
       i = i + 1
