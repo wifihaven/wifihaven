@@ -109,7 +109,7 @@ end
 -- `policy accept` chain; the predicate is a disjunction). Every rule is
 -- port-scoped: DoT is TCP/853 (any IP); the resolver-IP rules are :53 only.
 -- Each carries a non-`wh_drop:` comment so `nft list ruleset` is legible
--- without the per-MAC nft_drops.lua / nflog.lua attribution paths counting
+-- without the per-MAC nft_drops.lua / drop_events.lua attribution paths counting
 -- these network-wide rules (they parse only `wh_drop:<mac>:<reason>` comments;
 -- per-flow observability for this toggle is tracked separately in #1907).
 function M.nft_rules()

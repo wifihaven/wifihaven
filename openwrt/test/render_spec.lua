@@ -21,6 +21,30 @@ local function carve_nat_body(nft, mac)
 end
 -- Forward verdict (+ dropping rule's comment) and block-page DNAT verdict for a
 -- TCP/80 packet from `mac` whose destination is in the nft sets `sets`.
+-- #3014: the `wh_drop_reasons` set maps each drop-event code to its reason
+-- string (the element comment). Returns { [reason] = code } and { [code] = reason }.
+local function reason_codes(nft)
+  local start = nft:find("set wh_drop_reasons {", 1, true)
+  assert(start, "wh_drop_reasons set not declared")
+  local close = nft:find("\n  }", start, true)
+  local by_reason, by_code = {}, {}
+  for code_s, reason in nft:sub(start, close):gmatch('(%d+) comment "([^"]*)"') do
+    local code = tonumber(code_s)
+    assert(by_code[code] == nil, "duplicate drop-event code " .. code)
+    assert(by_reason[reason] == nil, "reason listed twice: " .. reason)
+    by_code[code], by_reason[reason] = reason, code
+  end
+  return by_reason, by_code
+end
+
+-- The verdict-less rule that records a dropped flow in the v4 / v6 seen map.
+local function seen_add(family, code)
+  if family == "ip6" then
+    return "add @wh_drop_seen6 { ether saddr . ip6 daddr : " .. code .. " }"
+  end
+  return "add @wh_drop_seen4 { ether saddr . ip daddr : " .. code .. " }"
+end
+
 local function verdicts(nft, mac, family, sets)
   local in_sets = {}
   for _, n in ipairs(sets or {}) do in_sets[n] = true end
@@ -641,7 +665,7 @@ describe("render.nft nat chain", function()
 
   it("filter chain still drops blocked traffic (HTTPS / non-port-80 path)", function()
     -- #1122: family-agnostic @blocked_macs drop converted to per-MAC rules so
-    -- each carries a per-MAC `log prefix` + comment. The set still exists, but
+    -- each carries a per-MAC `wh_drop:` comment. The set still exists, but
     -- the drop is now per-MAC.
     local s = snap_one()
     s.profiles["3"].rules.blocked = true
@@ -928,22 +952,23 @@ describe("render.nft #1865 block page is never dropped", function()
 
 end)
 
--- ── nflog drop-rule shape (#1122) ─────────────────────────────────────────
+-- ── drop-rule shape (#1122, #3014) ─────────────────────────────────────────
 --
--- Per #1122, every drop rule in the filter chain must carry both
---   `log prefix "wh_drop:…"` (so the agent's nflog tail reads the drop off logread)
+-- Per #1122, every drop rule in the filter chain must carry
 --   `counter` (so `nft list ruleset` still shows packet counts for ops)
 --   `drop`
 --   `comment "wh_drop:<mac>:<reason>"` (so the agent can attribute the drop
 --                                       back to a MAC and reason without a
 --                                       second policy lookup)
+-- and (#3014) be preceded by a verdict-less rule that records the flow in the
+-- wh_drop_seen4/6 map, which is how the agent learns about blocked traffic.
 --
 -- The reason in the comment matches MacBlockReason.asString for the whole-MAC
 -- block path (Paused/Schedule/TimeLimit/Manual/Unmanaged), or one of
 -- `host` / `category:<id>` / `ip_only` for the per-host / per-category /
 -- blockIpOnly paths.
 
-describe("render.nft drop rules carry log prefix + counter + comment (#1122/#1126)", function()
+describe("render.nft drop rules carry counter + comment and record the flow (#1122/#3014)", function()
 
   local function filter_chain_body(nft)
     local start = nft:find("chain wifihaven_block {", 1, true)
@@ -953,7 +978,7 @@ describe("render.nft drop rules carry log prefix + counter + comment (#1122/#112
     return nft:sub(open + 1, close - 1)
   end
 
-  it("per-MAC blocked rule emits log prefix + comment with MacBlockReason", function()
+  it("per-MAC blocked rule emits the comment with MacBlockReason", function()
     local s = snap_one()
     s.profiles["3"].rules.blocked = true
     s.profiles["3"].rules.blockReason = "TimeLimit"
@@ -965,7 +990,7 @@ describe("render.nft drop rules carry log prefix + counter + comment (#1122/#112
     assert.is_nil(nft:find("@blocked_macs drop", 1, true))
   end)
 
-  it("blocked-with-extraAllowed per-MAC v4/v6 rules carry log prefix + comment", function()
+  it("blocked-with-extraAllowed per-MAC v4/v6 rules record the flow + carry the comment (#3014)", function()
     local s = snap_one()
     s.profiles["3"].rules.blocked      = true
     s.profiles["3"].rules.blockReason  = "Paused"
@@ -973,12 +998,10 @@ describe("render.nft drop rules carry log prefix + counter + comment (#1122/#112
     local nft = render.nft(s)
     local body = carve_body(nft, "aa:bb:cc:11:22:33")
     assert.truthy(body)
-    assert.truthy(body:find(
-      "meta nfproto ipv4 update @wh_drop_log4 { ether saddr . ip daddr limit rate 1/minute burst 5 packets } log prefix \"wh_drop:aa:bb:cc:11:22:33:Paused \"",
-      1, true))
-    assert.truthy(body:find(
-      "meta nfproto ipv6 update @wh_drop_log6 { ether saddr . ip6 daddr limit rate 1/minute burst 5 packets } log prefix \"wh_drop:aa:bb:cc:11:22:33:Paused \"",
-      1, true))
+    local code = reason_codes(nft)["Paused"]
+    assert.truthy(code, "Paused has no drop-event code")
+    assert.truthy(body:find("meta nfproto ipv4 " .. seen_add("ip", code), 1, true), body)
+    assert.truthy(body:find("meta nfproto ipv6 " .. seen_add("ip6", code), 1, true), body)
     assert.truthy(body:find(
       "\n    counter drop comment \"wh_drop:aa:bb:cc:11:22:33:Paused\"", 1, true))
   end)
@@ -1011,7 +1034,7 @@ describe("render.nft drop rules carry log prefix + counter + comment (#1122/#112
 
   it("MacBlockReason wire strings: Paused / Schedule / TimeLimit / Manual / Unmanaged", function()
     -- Pin the contract between MacBlockReason.asString in PolicyService and
-    -- the strings render.lua emits. The agent's nflog parser depends on this.
+    -- the strings render.lua emits. The drop-event reasons depend on this.
     for _, reason in ipairs({ "Paused", "Schedule", "TimeLimit", "Manual", "Unmanaged" }) do
       local s = snap_one()
       s.profiles["3"].rules.blocked = true
@@ -1049,7 +1072,7 @@ describe("render.nft drop rules carry log prefix + counter + comment (#1122/#112
     assert.equal("whole_mac", nft_drops.classify_reason("CheckedOut"))
   end)
 
-  it("every drop rule carries `counter drop` + comment and is preceded by its per-flow log rule (#1826/#1915)", function()
+  it("every drop rule carries `counter drop` + comment and is preceded by its seen-map rule (#3014)", function()
     local s = snap_one()
     -- Force every kind of drop to appear.
     s.profiles["3"].rules.blocked      = true
@@ -1061,32 +1084,24 @@ describe("render.nft drop rules carry log prefix + counter + comment (#1122/#112
     local nft  = render.nft(s)
     local body = filter_chain_body(nft)
     assert.truthy(body)
-    -- Post-#1826/#1915 each drop is a per-flow rate-limited log rule (the
-    -- agent's read channel) immediately followed by an unconditional `counter
-    -- drop` carrying the `wh_drop:` comment. We scan line-by-line: every
-    -- `counter drop` line must carry the comment, and the line directly above
-    -- it must be the matching per-flow `log prefix "wh_drop:…"` rule with the
-    -- same predicate (so the log can never be unbounded and the drop is never
-    -- gated by the limit). The per-flow limiter is keyed via `update
-    -- @wh_drop_log…` — never a flat per-rule `limit rate N/second` (#1915).
+    local _, by_code = reason_codes(nft)
+    -- Each drop is an unconditional `counter drop` carrying the `wh_drop:`
+    -- comment, directly preceded by a verdict-less rule with the SAME predicate
+    -- that adds the flow to the seen map with a code naming the same reason.
     local prev = nil
     for line in body:gmatch("[^\n]+") do
       if line:find("counter drop", 1, true) then
-        assert(line:find("comment \"wh_drop:", 1, true),
-               "counter drop without wh_drop comment: " .. line)
-        -- The drop must NOT itself carry a limit/log (else it gates the drop).
-        assert(not line:find("limit rate ", 1, true),
-               "drop rule gated by limit rate: " .. line)
-        assert(not line:find("log prefix", 1, true),
-               "drop rule still logs (flood risk): " .. line)
-        -- The matching log rule is the line directly above, same predicate,
-        -- gated by the per-flow @wh_drop_log limiter (not a flat per-rule one).
+        local reason = line:match('comment "wh_drop:%x%x:%x%x:%x%x:%x%x:%x%x:%x%x:(.-)"')
+        assert(reason, "counter drop without wh_drop comment: " .. line)
+        assert(not line:find("add @wh_drop_seen", 1, true),
+               "drop rule also records (a full map must never gate the drop): " .. line)
         local predicate = line:gsub(" counter drop.*$", "")
-        assert(prev and prev:find(predicate, 1, true)
-               and prev:find("update @wh_drop_log", 1, true)
-               and prev:find("log prefix \"wh_drop:", 1, true)
-               and not prev:find("limit rate %d+/second"),
-               "drop not preceded by its per-flow log rule: " .. line)
+        local code = prev and tonumber(prev:match("add @wh_drop_seen[46] { .- : (%d+) }"))
+        assert(prev and prev:find(predicate, 1, true) and code,
+               "drop not preceded by its seen-map rule: " .. line)
+        assert(by_code[code] == reason,
+               "seen-map code " .. tostring(code) .. " names " .. tostring(by_code[code])
+               .. ", drop comment says " .. reason)
       end
       prev = line
     end
@@ -1119,227 +1134,111 @@ describe("render.nft drop rules carry log prefix + counter + comment (#1122/#112
   end)
 end)
 
--- ── wh_drop LOG rate-limiting (#1826) ─────────────────────────────────────
+-- ── blocked-traffic events never touch syslog (#3014) ─────────────────────
 --
--- Incident (2026-06-22): a Schedule-blocked device retry-stormed HTTPS/QUIC
--- (port 443) against the whole-MAC drop. The old single-rule form emitted one
--- kernel-log line per dropped packet — a ring-buffer flood that pegged
--- wifihaven-agent + wifihaven-dns-tail (load 4.3). The drop is correct; the
--- unbounded LOG action is the defect.
+-- Until #3014 each drop was preceded by a rate-limited `log prefix "wh_drop:…"`
+-- rule (#1126/#1826/#1915) and the agent tailed `logread -f` for the lines. That
+-- made the 128 KiB syslog ring the transport for blocked-traffic events: on
+-- 2026-11-23 a single CheckedOut device trying many destinations filled half
+-- of it, and the ring held only ~45 minutes of history.
 --
--- The fix rate-limits the LOG with an nft `limit rate`, but the drop MUST stay
--- unconditional. Crucially this CANNOT be a single `… limit rate … log … drop`
--- rule: in nftables a `limit` statement is a *match*, so packets that exceed the
--- rate fail the rule and fall through to `policy accept` — that would leak the
--- block over budget. So each drop is split into two rules with the same
--- predicate: a rate-limited log rule (no verdict) followed by an unconditional
--- `counter drop`.
+-- Now the verdict-less rule records the flow in an nft map instead. The map has
+-- a timeout, and `add` (unlike `update`) does not refresh it, so the kernel
+-- keeps exactly one element per (mac, destination) per window: the same
+-- collapse the agent's 60s dedup did, without writing anything to the log. The
+-- drop itself stays an unconditional `counter drop` on its own rule (#1826): a
+-- full map makes `add` fail, which only skips the recording rule.
+describe("render.nft records blocked flows in nft maps, never syslog (#3014)", function()
 
-describe("render.nft rate-limits wh_drop logging (#1826)", function()
-
-  local function filter_chain_body(nft)
-    local start = nft:find("chain wifihaven_block {", 1, true)
-    if not start then return nil end
-    local open  = nft:find("{", start, true)
-    local close = nft:find("\n  }", open, true)
-    return nft:sub(open + 1, close - 1)
+  local function full_snapshot()
+    local s = snap_one()
+    s.profiles["3"].rules.blocked      = true
+    s.profiles["3"].rules.blockReason  = "Schedule"
+    s.profiles["3"].rules.blockIpOnly  = true
+    s.profiles["3"].rules.extraBlocked = { "tiktok.com" }
+    s.profiles["3"].rules.blocklistIds = { "ads" }
+    s.blocklists = { ads = { version = "v1", url = "/api/blocklists/ads" } }
+    return s
   end
 
-  it("whole-MAC Schedule drop rate-limits the LOG on a separate rule (per-flow, #1915)", function()
-    local s = snap_one()
-    s.profiles["3"].rules.blocked     = true
-    s.profiles["3"].rules.blockReason = "Schedule"
-    local nft = render.nft(s)
-    -- Per-flow rate-limited log rule for this MAC/reason. The whole-MAC drop is
-    -- family-agnostic, so its LOG is split per family (v4/v6) to key on
-    -- (mac,dst); the limiter is embedded in the @wh_drop_log… set update, which
-    -- precedes the log prefix (#1915 replaced the flat per-rule 2/second form).
-    assert.truthy(nft:find(
-      "ether saddr aa:bb:cc:11:22:33 meta nfproto ipv4 update @wh_drop_log4 { ether saddr . ip daddr limit rate 1/minute burst 5 packets } log prefix \"wh_drop:aa:bb:cc:11:22:33:Schedule \"",
-      1, true), "expected per-flow v4 wh_drop log rule")
-    -- Unconditional drop rule (counter + comment), with NO limit/log.
-    assert.truthy(nft:find(
-      "ether saddr aa:bb:cc:11:22:33 counter drop comment \"wh_drop:aa:bb:cc:11:22:33:Schedule\"",
-      1, true), "expected unconditional counter drop rule")
-  end)
-
-  it("every wh_drop LOG line carries a limit rate clause", function()
-    local s = snap_one()
-    -- Force every kind of drop to appear.
-    s.profiles["3"].rules.blocked      = true
-    s.profiles["3"].rules.blockReason  = "Schedule"
-    s.profiles["3"].rules.blockIpOnly  = true
-    s.profiles["3"].rules.extraBlocked = { "tiktok.com" }
-    s.profiles["3"].rules.blocklistIds = { "ads" }
-    s.blocklists = { ads = { version = "v1", url = "/api/blocklists/ads" } }
-    local nft  = render.nft(s)
-    local body = filter_chain_body(nft)
-    assert.truthy(body)
-    for line in body:gmatch("[^\n]+") do
-      if line:find("log prefix \"wh_drop:", 1, true)
-         and not line:find("limit rate ", 1, true) then
-        assert(false, "unbounded wh_drop log line: " .. line)
-      end
-    end
-  end)
-
-  it("the drop verdict is never gated by the rate limit (no `limit … drop` on one line)", function()
-    local s = snap_one()
-    s.profiles["3"].rules.blocked      = true
-    s.profiles["3"].rules.blockReason  = "Schedule"
-    s.profiles["3"].rules.blockIpOnly  = true
-    s.profiles["3"].rules.extraBlocked = { "tiktok.com" }
-    s.profiles["3"].rules.blocklistIds = { "ads" }
-    s.blocklists = { ads = { version = "v1", url = "/api/blocklists/ads" } }
-    local nft  = render.nft(s)
-    local body = filter_chain_body(nft)
-    for line in body:gmatch("[^\n]+") do
-      -- A line that both rate-limits and drops would let over-budget packets
-      -- escape the drop. The two must live on separate rules.
-      if line:find("limit rate ", 1, true) and line:find(" drop", 1, true) then
-        assert(false, "limit and drop on same rule (block leaks over budget): " .. line)
-      end
-    end
-  end)
-
-  -- #1864 → #1915: a flat per-rule `limit rate N/second` was the original
-  -- ring-buffer-flood mitigation, but it is a single bucket SHARED across all
-  -- flows on the rule, so a storm starves the next distinct flow's first log
-  -- line and breaks event synthesis. Ring-buffer protection now comes from the
-  -- PER-FLOW limiter (each (mac,dst) its own bucket), so no wh_drop LOG line may
-  -- carry a flat per-second per-rule limit. Guard against a regression that
-  -- reintroduces the flat throttle.
-  it("never uses a flat per-rule per-second LOG throttle (#1864/#1915)", function()
-    local s = snap_one()
-    s.profiles["3"].rules.blocked      = true
-    s.profiles["3"].rules.blockReason  = "Schedule"
-    s.profiles["3"].rules.blockIpOnly  = true
-    s.profiles["3"].rules.extraBlocked = { "tiktok.com" }
-    s.profiles["3"].rules.blocklistIds = { "ads" }
-    s.blocklists = { ads = { version = "v1", url = "/api/blocklists/ads" } }
-    local nft  = render.nft(s)
-    local body = filter_chain_body(nft)
-    assert.truthy(body)
-    local saw_log = false
-    for line in body:gmatch("[^\n]+") do
-      if line:find("log prefix \"wh_drop:", 1, true) then
-        saw_log = true
-        assert(not line:find("limit rate %d+/second"),
-               "wh_drop LOG uses a flat per-rule per-second throttle (#1915 regression): " .. line)
-        -- Ring-buffer protection is the per-flow limiter set, embedded in the
-        -- packet-keyed `update @wh_drop_log…`.
-        assert(line:find("update @wh_drop_log", 1, true),
-               "wh_drop LOG not gated by the per-flow limiter set: " .. line)
-      end
-    end
-    assert.truthy(saw_log, "expected at least one per-flow wh_drop log rule")
-  end)
-end)
-
--- ── wh_drop LOG must log DISTINCT flows, not flat-throttle (#1915) ─────────
---
--- Regression from #1864: the flat per-rule `limit rate 2/second burst 10`
--- token bucket is shared across ALL flows that hit one drop rule. Once a retry
--- storm drains the bucket, the NEXT distinct (mac,dst) flow's first packet is
--- rate-limited away before the agent's nflog tail (logread -f) ever sees it —
--- so blocked/paused connection_events stop synthesizing (Gate 2
--- test_paused_mac_https_traffic_surfaces_as_nflog_event +
--- test_ea_direct_requery_allowed_under_blocked_mac time out).
---
--- The fix replaces the flat per-rule limit with a PER-ELEMENT (per-flow)
--- limiter: a dynamic set keyed on (ether saddr . ip[6] daddr) with an embedded
--- `limit rate`, so each distinct flow gets its OWN token bucket. The first
--- packet of every distinct (mac,dst) always logs (fresh bucket) → synthesis is
--- never starved; a storm to the SAME flow drains only that element's bucket.
--- Enforcement (`counter drop`) is unchanged — only the LOG gating moves from
--- per-rule to per-flow.
-
-describe("render.nft logs distinct blocked flows, not a flat per-rule throttle (#1915)", function()
-
-  local function filter_chain_body(nft)
-    local start = nft:find("chain wifihaven_block {", 1, true)
-    if not start then return nil end
-    local open  = nft:find("{", start, true)
-    local close = nft:find("\n  }", open, true)
-    return nft:sub(open + 1, close - 1)
+  local function block(nft, header)
+    local start = nft:find(header, 1, true)
+    assert(start, "missing: " .. header)
+    return nft:sub(start, nft:find("\n  }", start, true))
   end
 
-  it("declares per-flow (mac,dst) LOG limiter sets for v4 and v6", function()
-    local nft = render.nft(snap_one())
-    assert.truthy(nft:find("set wh_drop_log4 {", 1, true),
-      "expected v4 per-flow log limiter set")
-    assert.truthy(nft:find("set wh_drop_log6 {", 1, true),
-      "expected v6 per-flow log limiter set")
-    -- Keyed on (mac, dst) with dynamic+timeout so each distinct flow is its
-    -- own rate-limited element.
-    assert.truthy(nft:find("type ether_addr . ipv4_addr", 1, true))
-    assert.truthy(nft:find("type ether_addr . ipv6_addr", 1, true))
+  it("declares the v4 and v6 seen maps with a 60s non-refreshing timeout and a 256 cap", function()
+    local nft = render.nft(full_snapshot())
+    for _, m in ipairs({ { "wh_drop_seen4", "ipv4_addr" }, { "wh_drop_seen6", "ipv6_addr" } }) do
+      local body = block(nft, "map " .. m[1] .. " {")
+      assert.truthy(body:find("type ether_addr . " .. m[2] .. " : mark", 1, true), body)
+      assert.truthy(body:find("size 256", 1, true), body)
+      assert.truthy(body:find("flags dynamic,timeout", 1, true), body)
+      assert.truthy(body:find("timeout 60s", 1, true), body)
+      assert.truthy(body:find("counter", 1, true), body)
+    end
   end)
 
-  it("gates the LOG with a per-element limiter keyed on (mac,dst), NOT a flat per-rule limit", function()
-    local s = snap_one()
-    s.profiles["3"].rules.blocked     = true
-    s.profiles["3"].rules.blockReason = "Schedule"
-    local nft  = render.nft(s)
-    local body = filter_chain_body(nft)
-    assert.truthy(body)
-    -- The flat shared-bucket form (#1864) must be gone: no wh_drop log line may
-    -- carry a bare `limit rate N/second` clause (that conflates flood control
-    -- with synthesis and starves distinct flows).
-    for line in body:gmatch("[^\n]+") do
-      if line:find("log prefix \"wh_drop:", 1, true) then
-        assert(not line:find("limit rate %d+/second"),
-          "wh_drop LOG still uses a flat per-rule per-second limit (starves distinct flows): " .. line)
-        -- It MUST instead update a per-flow limiter set with an embedded limit.
-        assert(line:find("update @wh_drop_log", 1, true)
-               and line:find("limit rate ", 1, true),
-          "wh_drop LOG not gated by a per-flow @wh_drop_log limiter: " .. line)
+  it("writes nothing to the kernel log: no `log` statement, limiter set or rate limit anywhere", function()
+    for _, s in ipairs({ full_snapshot(), snap_one() }) do
+      local nft = render.nft(s)
+      assert.is_nil(nft:find("log prefix", 1, true), "log prefix still rendered")
+      assert.is_nil(nft:find("wh_drop_log", 1, true), "#1915 limiter set still rendered")
+      assert.is_nil(nft:find("limit rate", 1, true), "limit rate still rendered")
+      for line in nft:gmatch("[^\n]+") do
+        assert.is_nil(line:match("^%s*log%s") or line:match("%slog%s"), "log statement: " .. line)
       end
     end
   end)
 
-  it("whole-MAC (family-agnostic) drop logs both v4 and v6 distinct flows", function()
+  it("gives each distinct reason one code, and every code a rule uses is in wh_drop_reasons", function()
+    local nft = render.nft(full_snapshot())
+    local by_reason, by_code = reason_codes(nft)
+    for _, r in ipairs({ "Schedule", "ip_only", "host:tiktok.com", "category:ads" }) do
+      assert.truthy(by_reason[r], "no code for " .. r)
+    end
+    for code in nft:gmatch("add @wh_drop_seen[46] { [^}]- : (%d+) }") do
+      assert.truthy(by_code[tonumber(code)], "rule uses undeclared code " .. code)
+    end
+  end)
+
+  it("whole-MAC drop records both families, then drops unconditionally", function()
     local s = snap_one()
     s.profiles["3"].rules.blocked     = true
     s.profiles["3"].rules.blockReason = "Paused"
-    local nft = render.nft(s)
-    -- The whole-MAC drop has no daddr predicate, so its LOG is split per family
-    -- to extract a (mac,dst) key; the single counter drop stays family-agnostic.
-    assert.truthy(nft:find(
-      "ether saddr aa:bb:cc:11:22:33 meta nfproto ipv4 update @wh_drop_log4 { ether saddr . ip daddr limit rate 1/minute burst 5 packets } log prefix \"wh_drop:aa:bb:cc:11:22:33:Paused \"",
-      1, true), "expected v4 per-flow log rule for whole-MAC drop")
-    assert.truthy(nft:find(
-      "ether saddr aa:bb:cc:11:22:33 meta nfproto ipv6 update @wh_drop_log6 { ether saddr . ip6 daddr limit rate 1/minute burst 5 packets } log prefix \"wh_drop:aa:bb:cc:11:22:33:Paused \"",
-      1, true), "expected v6 per-flow log rule for whole-MAC drop")
-    -- Drop verdict unchanged and unconditional.
+    local nft  = render.nft(s)
+    local code = reason_codes(nft)["Paused"]
+    assert.truthy(nft:find("ether saddr aa:bb:cc:11:22:33 meta nfproto ipv4 " .. seen_add("ip", code), 1, true))
+    assert.truthy(nft:find("ether saddr aa:bb:cc:11:22:33 meta nfproto ipv6 " .. seen_add("ip6", code), 1, true))
     assert.truthy(nft:find(
       "ether saddr aa:bb:cc:11:22:33 counter drop comment \"wh_drop:aa:bb:cc:11:22:33:Paused\"",
-      1, true), "expected unconditional counter drop")
+      1, true))
   end)
 
-  it("per-host (eb_) drop logs its distinct flow via the v4 limiter set", function()
+  it("per-host (eb_) drop records its flow in the v4 map with the host reason", function()
     local nft  = render.nft(snap_one())
-    -- snap_one's extraBlocked tiktok.com → eb_ v4 drop. Its log rule updates the
-    -- per-flow set with the (mac,dst) key and an embedded limit, then logs.
-    assert.truthy(nft:find(
-      "ip daddr @eb_tiktok_com update @wh_drop_log4 { ether saddr . ip daddr limit rate 1/minute burst 5 packets } log prefix \"wh_drop:aa:bb:cc:11:22:33:host:tiktok.com \"",
-      1, true), "expected per-flow v4 log rule for eb_ drop")
+    local code = reason_codes(nft)["host:tiktok.com"]
+    assert.truthy(nft:find("ip daddr @eb_tiktok_com " .. seen_add("ip", code), 1, true))
   end)
 
-  it("the drop verdict is still never gated by the rate limit (no `limit … drop` on one line)", function()
+  it("two MACs blocked for the same reason share one code", function()
     local s = snap_one()
-    s.profiles["3"].rules.blocked      = true
-    s.profiles["3"].rules.blockReason  = "Schedule"
-    s.profiles["3"].rules.blockIpOnly  = true
-    s.profiles["3"].rules.extraBlocked = { "tiktok.com" }
-    s.profiles["3"].rules.blocklistIds = { "ads" }
-    s.blocklists = { ads = { version = "v1", url = "/api/blocklists/ads" } }
-    local body = filter_chain_body(render.nft(s))
-    for line in body:gmatch("[^\n]+") do
-      if line:find("limit rate ", 1, true) and line:find(" drop", 1, true) then
-        assert(false, "limit and drop on same rule (block leaks over budget): " .. line)
-      end
-    end
+    s.profiles["3"].rules.blocked     = true
+    s.profiles["3"].rules.blockReason = "Paused"
+    s.devices["de:ad:be:ef:00:01"] = { profileId = 3, name = "second" }
+    local nft = render.nft(s)
+    local code = reason_codes(nft)["Paused"]
+    assert.truthy(nft:find("ether saddr aa:bb:cc:11:22:33 meta nfproto ipv4 " .. seen_add("ip", code), 1, true))
+    assert.truthy(nft:find("ether saddr de:ad:be:ef:00:01 meta nfproto ipv4 " .. seen_add("ip", code), 1, true))
+  end)
+
+  it("declares an empty wh_drop_reasons set when nothing is dropped", function()
+    local s = snap_one()
+    s.profiles["3"].rules.extraBlocked = {}
+    local nft = render.nft(s)
+    assert.is_nil(nft:find("add @wh_drop_seen", 1, true))
+    local by_reason = reason_codes(nft)
+    assert.is_nil(next(by_reason))
   end)
 end)
 
@@ -2805,7 +2704,7 @@ describe("render extraAllowed enforcement (#421)", function()
 
   it("leaves blocked MACs *without* extraAllowed in @blocked_macs (per-MAC drop)", function()
     -- #1122: the family-agnostic `ether saddr @blocked_macs drop` is replaced
-    -- by a per-MAC drop carrying `log prefix` + comment. The @blocked_macs
+    -- by a per-MAC drop carrying a `wh_drop:` comment. The @blocked_macs
     -- set still exists (the DNAT chain reads from it), but there's no longer
     -- a single set-driven drop rule.
     local s = snap_ea()
@@ -3323,8 +3222,8 @@ describe("render.nft global composition (#1319)", function()
   end)
 
   -- Every drop in wifihaven_block — including the new global drops — must
-  -- carry the nflog attribution prefix (the #1122 invariant).
-  it("every global drop carries `counter drop` + comment, preceded by its per-flow log rule (#1826/#1915)", function()
+  -- carry the wh_drop: attribution (the #1122 invariant).
+  it("every global drop carries `counter drop` + comment, preceded by its seen-map rule (#3014)", function()
     local s = snap_global()
     s.global.blocked      = true
     s.global.blockReason  = "DefaultDeny"
@@ -3332,29 +3231,21 @@ describe("render.nft global composition (#1319)", function()
     s.global.extraAllowed = { "wifihaven.local" }
     s.global.blockIpOnly  = true
     local nft = render.nft(s)
+    local _, by_code = reason_codes(nft)
     local block_start = nft:find("chain wifihaven_block {", 1, true)
     local next_chain  = nft:find("\n%s*chain ", block_start + 1)
     local body = nft:sub(block_start, (next_chain or #nft + 1) - 1)
-    -- Post-#1826/#1915: each drop is a `counter drop` + comment rule preceded by
-    -- its own per-flow `log prefix` rule with the same predicate (see the
-    -- per-MAC equivalent above). The drop itself never logs or rate-limits, and
-    -- the log is gated by the per-flow @wh_drop_log… limiter, not a flat
-    -- per-rule per-second throttle.
     local prev = nil
     for line in body:gmatch("[^\n]+") do
       if line:find("counter drop", 1, true) then
-        assert(line:find("comment \"wh_drop:", 1, true),
-               "counter drop without wh_drop comment: " .. line)
-        assert(not line:find("limit rate ", 1, true),
-               "drop rule gated by limit rate: " .. line)
-        assert(not line:find("log prefix", 1, true),
-               "drop rule still logs (flood risk): " .. line)
+        local reason = line:match('comment "wh_drop:%x%x:%x%x:%x%x:%x%x:%x%x:%x%x:(.-)"')
+        assert(reason, "counter drop without wh_drop comment: " .. line)
+        assert(not line:find("log prefix", 1, true), "drop rule logs: " .. line)
         local predicate = line:gsub(" counter drop.*$", "")
-        assert(prev and prev:find(predicate, 1, true)
-               and prev:find("update @wh_drop_log", 1, true)
-               and prev:find("log prefix \"wh_drop:", 1, true)
-               and not prev:find("limit rate %d+/second"),
-               "drop not preceded by its per-flow log rule: " .. line)
+        local code = prev and tonumber(prev:match("add @wh_drop_seen[46] { .- : (%d+) }"))
+        assert(prev and prev:find(predicate, 1, true) and code,
+               "drop not preceded by its seen-map rule: " .. line)
+        assert(by_code[code] == reason, "code/reason mismatch on: " .. line)
       end
       prev = line
     end

@@ -82,7 +82,7 @@ esac
 #    silently did nothing at all would satisfy nothing above — but it would also
 #    fail here, which is the point.
 missing=""
-for inst in agent dns-tail nflog-tail; do
+for inst in agent dns-tail; do
   case " $out " in
     *" $inst "*) ;;
     *) missing="$missing $inst" ;;

@@ -85,7 +85,7 @@ case " $out " in
   *) check "enabled=0: sni-tail skipped" ok ;;
 esac
 missing=""
-for inst in agent dns-tail nflog-tail; do
+for inst in agent dns-tail; do
   case " $out " in
     *" $inst "*) : ;;
     *) missing="$missing $inst" ;;

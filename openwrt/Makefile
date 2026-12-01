@@ -13,12 +13,6 @@ define Package/wifihaven
   SECTION:=net
   CATEGORY:=Network
   TITLE:=WifiHaven router agent
-  # NFLOG deps: the forward-chain drop rules carry an NFLOG `log group`
-  # statement (#1122) on both v4 and v6 rules in the inet table. These are not
-  # in the default image, and the agent's atomic `nft -f` rejects the whole
-  # table without them — silently dropping all enforcement, including the
-  # block-page DNAT (#1144). kmod-nfnetlink-log is the NFLOG backend;
-  # kmod-nf-log{,6} provide the netfilter log framework for each family.
   # #383: libustream-mbedtls supplies the TLS backend uhttpd uses for the
   # listen_https block-page sibling on :8443; openssl-util provides
   # /usr/bin/openssl for the self-signed cert generator that ships at
@@ -64,7 +58,7 @@ define Package/wifihaven
   # VERIFY_PEER rejects every real cert (the prod-cutover blocker #1023 hit). It
   # was present on the live router but not guaranteed by DEPENDS; pin it so
   # enabling ws never depends on it arriving transitively.
-  DEPENDS:=+lua +libuci-lua +luci-lib-jsonc +conntrack +curl +uhttpd-mod-lua +kmod-nf-log +kmod-nf-log6 +kmod-nf-conntrack6 +libustream-mbedtls +openssl-util +tcpdump-mini +lua-openssl +cqueues +luaossl +usign +ca-bundle
+  DEPENDS:=+lua +libuci-lua +luci-lib-jsonc +conntrack +curl +uhttpd-mod-lua +kmod-nf-conntrack6 +libustream-mbedtls +openssl-util +tcpdump-mini +lua-openssl +cqueues +luaossl +usign +ca-bundle
   PKGARCH:=all
 endef
 
@@ -93,7 +87,6 @@ define Package/wifihaven/install
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/files/usr/sbin/wifihaven-agent $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/files/usr/sbin/wifihaven-dns-tail $(1)/usr/sbin/
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/files/usr/sbin/wifihaven-nflog-tail $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/files/usr/sbin/wifihaven-sni-tail $(1)/usr/sbin/
 	# #1848: websocket transport sidecar. DEFAULT-ON as of #2608 — the init
 	# script starts it unless `wifihaven.ws.enabled` is explicitly 0. Its runtime

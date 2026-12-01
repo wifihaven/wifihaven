@@ -61,7 +61,7 @@ config wifihaven 'wifihaven'
 
 	# #2024 idle-heartbeat cadence (seconds). The conntrack watcher's
 	# cooperative timers — the usage flush AND activity_sample_int above, plus
-	# the policy poll, nflog drain, and metrics push — all run inside on_tick,
+	# the policy poll, drop-event poll, and metrics push — all run inside on_tick,
 	# which fires once per `conntrack -E -e NEW` line. On a quiet LAN (one
 	# device on a long-lived websocket/stream emits no NEW events) on_tick
 	# would stall for minutes, ballooning the usage window and starving the

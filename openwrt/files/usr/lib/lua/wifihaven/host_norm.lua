@@ -9,7 +9,7 @@
 --
 -- The fix is to normalize at every wire-emit site (the three places that
 -- construct `{type = "fqdn", value = h}` — conntrack.build_event,
--- nflog.build_event, usage.host_for_ip). All three call strip_port_suffix
+-- drop_events.build_event, usage.host_for_ip). All three call strip_port_suffix
 -- so the helper, not a pattern, is the single source of truth.
 --
 -- This is the agent half of the back-compat pair: the API also accepts a
@@ -50,12 +50,13 @@ end
 -- produce that key spell IPv6 differently:
 --   * dnsmasq's query log (and `conntrack -E/-L`) emit the COMPRESSED RFC 5952
 --     form, e.g. `2607:f8b0:400f:801::2002`.
---   * the kernel netfilter LOG action that drives the nflog drop-visibility
---     path (#1122) emits the FULLY-EXPANDED zero-padded form, e.g.
+--   * the kernel netfilter LOG action that drove the drop-visibility path
+--     until #3014 (#1122) emitted the FULLY-EXPANDED zero-padded form, e.g.
 --     `DST=2607:f8b0:400f:0801:0000:0000:0000:2002`.
--- An exact-string `tbl[dst_ip]` lookup therefore misses for every *blocked* v6
--- flow (which is the only path that reaches the agent via the kernel LOG), and
--- the connection_event records a bare literal instead of the resolved FQDN.
+-- An exact-string `tbl[dst_ip]` lookup therefore missed for every *blocked* v6
+-- flow, and the connection_event recorded a bare literal instead of the
+-- resolved FQDN. drop_events.lua now reads destinations from `nft -j` instead,
+-- but the agent still looks them up through canon_ip, so either spelling hits.
 --
 -- canon_ip collapses both spellings to ONE key — the fully-expanded, lowercase,
 -- zero-padded 8-group form — so an expanded query hits a compressed insert (and

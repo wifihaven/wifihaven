@@ -60,7 +60,7 @@ Two consequences drive the whole agent-side design:
 
 1. **The websocket lives in its own sidecar process** (`wifihaven-ws`), a new
    procd instance alongside the existing `dns-tail` / `sni-tail` / `nflog-tail`
-   sidecars (`openwrt/files/etc/init.d/wifihaven`). It owns the socket's event
+   sidecars (`nflog-tail` was removed in #3014) (`openwrt/files/etc/init.d/wifihaven`). It owns the socket's event
    loop; it does not share the main agent's conntrack loop. It bridges to the
    main agent over the **filesystem queues that already exist on tmpfs** (the
    usage retry queue, the events batcher spool), so the main agent's data-path

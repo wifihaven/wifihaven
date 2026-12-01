@@ -1,7 +1,7 @@
 -- conntrack_tick_spec.lua — #2024 idle-heartbeat cadence for watch().
 --
 -- Root cause of the #2016 over-count: the agent's cooperative timers (usage
--- flush + 10 s activity sampler + policy poll + nflog drain + metrics) all run
+-- flush + 10 s activity sampler + policy poll + drop-event poll + metrics) all run
 -- inside `cfg.on_tick`, which watch() previously called ONLY after a
 -- `conntrack -E -e NEW` line arrived. On a quiet LAN (one device on a
 -- long-lived websocket / stream) no NEW events arrive, so on_tick never fired:

@@ -73,7 +73,7 @@ How often (seconds) the agent samples per-MAC conntrack activity to compute
 
 How often (seconds) the agent's idle heartbeat drives `on_tick` — the
 cooperative dispatcher that runs the usage flush, the `activity_sample_int`
-sampler, the policy tick, the nflog drain, and the metrics push.
+sampler, the policy tick, the drop-event poll, and the metrics push.
 
 Before #2024 those timers fired only when a `conntrack -E -e NEW` line
 arrived. On a quiet LAN — a single device on a long-lived connection (a kid

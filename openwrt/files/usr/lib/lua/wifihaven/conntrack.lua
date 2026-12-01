@@ -29,7 +29,7 @@ local static_ip_labels = require("wifihaven.static_ip_labels")
 local host_norm        = require("wifihaven.host_norm")
 
 -- #2024 idle-heartbeat cadence. watch()'s cooperative timers (usage flush, the
--- 10 s activity sampler, policy poll, nflog drain, metrics) all run inside
+-- 10 s activity sampler, policy poll, drop-event poll, metrics) all run inside
 -- cfg.on_tick, which was driven ONLY by an incoming `conntrack -E -e NEW` line.
 -- On a quiet LAN (one device on a long-lived websocket/stream emits no NEW
 -- events) on_tick stalled for minutes: the usage window ballooned to span the
@@ -56,7 +56,7 @@ M.TICK_SENTINEL = "\001wh_tick"
 --
 -- #2620: this is no longer only about `%d`/`sleep`. conntrack_tick_interval is
 -- now ALSO the ws-path cadence for the drop-event pipeline
--- (nflog.pipeline_interval → nflog.due), so a nil would be a nil compare inside
+-- (drop_events.pipeline_interval → .due), so a nil would be a nil compare inside
 -- an un-pcall'd on_tick and a 0 would collapse that gate to "always" — the
 -- per-conntrack-line flush this sanitizer's callers exist to avoid. The agent
 -- therefore sanitizes at the READ (wifihaven-agent's `tick_int`), and watch()
@@ -1681,11 +1681,11 @@ function M.watch(cfg)
     end
   end)
 
-  -- #1126: hand the batcher to the caller so the agent's nflog drain path can
-  -- add synthesized forward-drop events to the SAME batch + retry queue (the
+  -- #1126/#3014: hand the batcher to the caller so the agent's drop-event poll
+  -- can add synthesized forward-drop events to the SAME batch + retry queue (the
   -- whole loop is single-fibered/cooperative, so this is race-free). The
   -- batcher's max-size auto-flush and the per-iteration batcher.tick() below
-  -- then flush conntrack and nflog events together.
+  -- then flush conntrack and drop events together.
   if cfg.register_batcher then cfg.register_batcher(batcher) end
 
   -- #2024 idle-heartbeat cadence (seconds). The shell wrapper below echoes
