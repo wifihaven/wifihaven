@@ -262,6 +262,57 @@ above is now wrong, fix the step too — don't just log around it.
 
 ## Learnings log (newest first)
 
+- **2026-11-30 (#3019)** — **A naive `grep -o '<title>[^<]*</title>'` check
+  can silently match the WRONG `<title>` element, and the fix is to check
+  what actually matched, not to invent an explanation for why it looks odd.**
+  `www.codecademy.com`'s title check came back with unrelated-looking strings
+  ("Grid Loose", "Checker Dense") and this pass's first draft guessed they
+  were "an A/B-test/feature-flag artifact" — plausible-sounding, and wrong.
+  They are the accessibility `<title>` labels inside inline SVG icon
+  patterns in the page body; the page's real title,
+  `<title data-next-head="">Learn to Code - for Free | Codecademy</title>`,
+  carries an attribute the bare `<title>[^<]*</title>` pattern doesn't match,
+  so the regex skipped it and matched the SVG labels instead. Caught by PR
+  review, not by the original check. **When a title check returns something
+  that doesn't fit the brand, suspect the regex before writing a theory about
+  the site** — grep for `<title` (no `>`) to catch attributed title tags, or
+  just grep the body for the brand name, which this pass did correctly as a
+  second signal and which is what actually confirmed the real site.
+- **2026-11-30 (#3019)** — **"Each host has its own distinct CloudFront
+  distribution name" is not the same claim as "dedicated address" — say
+  which one you mean.** `www.`/`assets.`/`media.geeksforgeeks.org` each
+  have a different `dNNNN.cloudfront.net` name, but all three resolve into
+  the same `13.226.251.x` /24 — the ordinary accepted Class 2 CDN risk
+  (same as bricklink.yml/sportys.yml), not a dedicated-address argument.
+  Caught by PR review after a first draft called them "dedicated". Separately,
+  a first-party ad-serving/ops subdomain can land on the SAME flagged-risky
+  shared CloudFront /24 (`99.84.118.x`, per arduino.yml/instructables.yml)
+  that an unrelated app's bare apex was excluded over — exclude the
+  subdomain from the new app's host-set the same way, even though the app
+  itself is unrelated to Arduino. `cdnads.geeksforgeeks.org` and
+  `utilapi.geeksforgeeks.org` both resolve into that pool. Check every
+  observed subdomain's IPs against the catalog's own known-risky pools, not
+  just against other hosts of the same brand.
+- **2026-11-30 (#3019)** — **Confirming a candidate is ad-tech by fetching the
+  observed host directly (not just the bare apex) settles it fast and cheaply
+  — a Prebid Server landing page or a bare 1x1 tracking-pixel GIF is as
+  definitive as a cert check.** `s2s.t13.io` literally serves "Prebid Server
+  is a server-to-server proxy for Prebid.js users"; `sync.ingage.tech`
+  returns a GIF89a pixel with no page at all. Both are genuine ad-tech gaps
+  (not yet in `ads.yml`), but this pass deliberately did NOT add them there —
+  `ads.yml` is actively iterated by the separate weekly blocklist-pass
+  process (see its own evidence files), and this pass isn't the right place
+  to also edit that file concurrently. Found-but-out-of-scope ad-tech from an
+  app-catalog traffic pull belongs in this evidence doc, flagged for that
+  other pass to pick up, not folded into this PR.
+- **2026-11-30 (#3019)** — **A bucket name inside an XML `ListBucketResult`
+  response can identify the real vendor behind an opaque custom domain
+  faster than any other check.** `qt-google-cloud-cdn.bronze.systems`
+  (observed alongside `qt-gcp-upload-cdn.`/`qt-oregon.`) answered with a GCS
+  bucket listing whose `<Name>` was `tutela-qt` — Tutela, a background
+  network-measurement/telemetry SDK, not a kid-facing product. The domain
+  name alone ("bronze.systems") gave zero hints; the bucket name in the
+  response body did.
 - **2026-11-23 (#3015)** — **Clean no-op pass; two process notes worth
   keeping.** (1) `recent-apexes` gives apex-level bytes/hits only, never a
   per-subdomain breakdown — when an already-templated app's apex shows a new

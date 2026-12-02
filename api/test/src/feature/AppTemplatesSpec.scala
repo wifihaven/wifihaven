@@ -227,6 +227,12 @@ object AppTemplatesSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres
           "vernier",
           "virtual-nerd",
           "follett-destiny",
+          // #3019: weekly app-catalog pass — Reading Eggs, GeeksforGeeks,
+          // Science Buddies, Codecademy
+          "readingeggs",
+          "geeksforgeeks",
+          "sciencebuddies",
+          "codecademy",
         )
         val slugs    = templates.map(_.slug.value).toSet
         assertTrue(slugs == expected) &&

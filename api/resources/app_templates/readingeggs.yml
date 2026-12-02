@@ -1,0 +1,18 @@
+slug: readingeggs
+name: Reading Eggs
+icon: "https://icons.duckduckgo.com/ip3/readingeggs.com.ico"
+icon_type: url
+# Added from prod evidence (#3019: 2026-11-30 weekly app-catalog pass).
+# Reading Eggs is a kids' phonics/reading-learning platform (title-confirmed
+# at the bare apex: "Learning to Read for Kids | Learn to Read with Phonics").
+# app.readingeggs.com is the student app shell, api. the backend,
+# books.static./caper-activities.static. the lesson book and activity asset
+# CDNs — all observed together in the same 30d window. Bare apex used (same
+# convention as freckle.yml): no excludable sibling observed under
+# readingeggs.com. All hosts are Cloudflare-fronted (104.17.x/172.64.x) —
+# ordinary accepted Class 2 CDN risk, same as most of the catalog.
+# A sibling vendor domain, readingeggspress.com, stayed a watch-item at #2596
+# (different product, 2 hits, zero resolved subdomains) and showed no traffic
+# this pass either — still not templated.
+hosts:
+  - readingeggs.com
