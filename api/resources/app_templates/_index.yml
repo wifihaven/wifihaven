@@ -137,3 +137,6 @@ slugs:
   - geeksforgeeks
   - sciencebuddies
   - codecademy
+  # #3026: allow carve-out for the Bing app's Microsoft sign-in host, which
+  # the AI category's copilot.microsoft.com entry suffix-matches.
+  - microsoft-rewards
