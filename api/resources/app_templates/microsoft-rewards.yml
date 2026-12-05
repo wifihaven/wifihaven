@@ -1,0 +1,36 @@
+slug: microsoft-rewards
+name: Microsoft Rewards
+icon: "https://icons.duckduckgo.com/ip3/rewards.bing.com.ico"
+icon_type: url
+# #3026: an allow carve-out, not a usage bucket. The Bing app on iOS signs in
+# to a Microsoft account through ms-sso.copilot.microsoft.com, and the AI
+# category's `copilot.microsoft.com` entry (blocklists/ai.yml) suffix-matches it,
+# so on a profile with AI blocked the app can't sign in and Rewards points never
+# load. Observed on a kid's iPad (profile 7) 2026-12-04 23:18 UTC: login.live.com and
+# rewards.bing.com allowed, then ms-sso.copilot.microsoft.com dropped as
+# category:ai (8 such drops in the prior 30 days).
+#
+# Setting this app to Allowed on a profile carves the one host into
+# extraAllowed, which beats the category drop; the rest of the AI category stays
+# blocked. There is no per-profile single-host allow, so a template is how this
+# is expressed.
+#
+# Why only this host:
+#   * ms-sso.copilot.microsoft.com CNAMEs to prda.aadg.msidentity.com, Microsoft's
+#     identity front door (20.190.151.x, 2603:1036:3000::/48 on 2026-12-04), NOT
+#     to Copilot chat. copilot.microsoft.com itself is on Cloudflare
+#     (104.18.22.222 / 104.18.23.222), so carving the sign-in host does not open
+#     chat. Do NOT add copilot.microsoft.com here: that would.
+#   * login.live.com, rewards.bing.com and the rest of the Bing app's hosts are
+#     not blocked by any category, so listing them would only widen the carve.
+#
+# COLLATERAL, written down: the carve is the shared Microsoft identity pool. An
+# Allowed app is carved during Paused and daily-limit blocks too, and during
+# Schedule blocks unless "allowed during schedule block" is off for it
+# (ProfileAppDispositions.enforcement). So Microsoft sign-in stays reachable
+# then. Sign-in by itself gives nothing to do.
+#
+# The fleet-wide cause (the AI category dropping identity-pool addresses for
+# every household) is #3025; this template is the per-profile workaround.
+hosts:
+  - ms-sso.copilot.microsoft.com
