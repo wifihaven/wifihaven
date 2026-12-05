@@ -233,6 +233,8 @@ object AppTemplatesSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres
           "geeksforgeeks",
           "sciencebuddies",
           "codecademy",
+          // #3026: Bing app sign-in carve-out for profiles with the AI category on
+          "microsoft-rewards",
         )
         val slugs    = templates.map(_.slug.value).toSet
         assertTrue(slugs == expected) &&
@@ -570,6 +572,23 @@ object AppTemplatesSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres
         assertTrue(hosts.contains("ess.apple.com")) &&
         assertTrue(hosts.forall(h => !h.contains("push.apple.com"))) &&
         assertTrue(hosts.forall(h => !h.contains("courier")))
+      }
+    },
+    test("microsoft-rewards template carries only the Bing app's sign-in host (#3026)") {
+      // The Bing app signs in through ms-sso.copilot.microsoft.com, which the AI category's
+      // `copilot.microsoft.com` entry suffix-matches. The host CNAMEs to Microsoft's identity
+      // pool, not to Copilot chat, so an Allowed carve of exactly this host restores sign-in
+      // without opening chat. Pin the set: copilot.microsoft.com itself would carve chat, and
+      // login.live.com / rewards.bing.com are not blocked and would only widen the carve.
+      for {
+        templates <- AppTemplates.loadAll()
+      } yield {
+        val rewards = templates.find(_.slug == AppTemplateId.unsafe("microsoft-rewards"))
+        assertTrue(rewards.map(_.name).contains("Microsoft Rewards")) &&
+        assertTrue(
+          rewards.map(_.hosts.map(_.value).toSet).contains(Set("ms-sso.copilot.microsoft.com")),
+        ) &&
+        assertTrue(rewards.exists(_.sharedHosts.isEmpty))
       }
     },
     test("youtube template keeps googlevideo but excludes the shared-pool youtubei host (#1636)") {
