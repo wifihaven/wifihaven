@@ -1,0 +1,68 @@
+slug: bing
+name: Bing
+icon: "https://icons.duckduckgo.com/ip3/www.bing.com.ico"
+icon_type: url
+# #3028 (2026-12-07 app-catalog pass): the Bing app's own search + Rewards
+# surface, SEPARATE from microsoft-rewards.yml (#3026/#3027) on purpose.
+# microsoft-rewards.yml is a narrow allow carve-out for ONE identity host
+# (ms-sso.copilot.microsoft.com) meant to be set Allowed to unblock Bing
+# sign-in on a profile with the AI category blocked — nothing more. Folding
+# the general Bing search surface into that template was this pass's first
+# draft, caught by independent review: `exempt_from_daily` defaults TRUE
+# (`V28__apps.sql:36`), and an Allowed app's hosts carve into `extraAllowed`
+# (`ProfileAppDispositions.scala`), which beats Paused/Schedule/daily-limit
+# blocks — so widening that template's host-set would have silently made
+# general Bing search unblockable and off-the-daily-cap the moment an
+# operator set it Allowed for its documented (sign-in-only) purpose. This app
+# is the correct, independently-assignable place for that surface instead.
+#
+# Evidence: ~212 proportional minutes/7d on Octavius's iPad (profile 7),
+# recurring over the week (search-for-points, not a one-off ping); 307
+# hits/132 MB over 30 days on the same device via `recent-apexes`.
+#
+# Host-set, in two different CDN pools — get this right, don't repeat it:
+#   * www.bing.com / th.bing.com / r.bing.com resolve through
+#     edgekey.net -> akamaiedge.net (23.45.123.x / 23.211.124.x on
+#     2026-12-07) — Akamai's own multi-tenant edge, a third-party shared CDN.
+#     This is the README's Class 2 risk (a branded host on a shared CDN,
+#     carrying the app's real dedicated bytes, same disposition as
+#     kastatic.org/jtvnw.net elsewhere in the catalog): kept because these
+#     three ARE the search surface, not stripped.
+#   * rewards.bing.com / c.bing.com / 4.bing.com / platform.bing.com /
+#     www2.bing.com / tse4.mm.bing.net resolve through
+#     trafficmanager.net -> ax-msedge.net, landing on 150.171.0.0/16
+#     (Microsoft Corporation per whois) — Bing/MSN's own edge, not shared
+#     with arbitrary third parties. Do NOT assume every bing.com host lands
+#     here just because some do (the mistake this entry corrects) — check
+#     each one's own CNAME chain.
+#
+# `shared_hosts:` (co-presence credit only; still carved into extraAllowed in
+# Allowed mode, same collateral shape as onenote.yml's Office Online
+# backends): gateway.bingviz.microsoftapp.net (visual search),
+# bingapiauth.sapphire.microsoftapp.net / bingclientmsa.sapphire.
+# microsoftapp.net (app auth/MSA), bingapp.microsoft.com — all CNAME through
+# Azure Front Door (*.azurefd.net), a genuinely multi-tenant Azure product
+# open to any Azure customer, still inside the same 150.171.0.0/16 as the
+# msedge.net hosts above but a different, more-shared underlying CDN product.
+#
+# Deliberately excluded: bat.bing.com (Bing Ads/UET conversion tracking —
+# ad-tech, same disposition as doubleclick.net/googletagmanager.com
+# elsewhere in the catalog); bingtravelms.azureedge.net (~50s/7d, a travel
+# widget on bare azureedge.net with no Microsoft-branded hostname of its
+# own); bare bing.com apex (negligible traffic, would widen the suffix match
+# to any future Bing subdomain rather than the ones actually observed).
+hosts:
+  - www.bing.com
+  - rewards.bing.com
+  - th.bing.com
+  - r.bing.com
+  - c.bing.com
+  - 4.bing.com
+  - platform.bing.com
+  - www2.bing.com
+  - tse4.mm.bing.net
+shared_hosts:
+  - gateway.bingviz.microsoftapp.net
+  - bingapiauth.sapphire.microsoftapp.net
+  - bingclientmsa.sapphire.microsoftapp.net
+  - bingapp.microsoft.com

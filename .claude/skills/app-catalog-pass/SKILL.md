@@ -262,35 +262,56 @@ above is now wrong, fix the step too — don't just log around it.
 
 ## Learnings log (newest first)
 
-- **2026-12-07 (#3028)** — **A template merged THIS SAME WEEK for a narrow
-  reason (an allow carve-out, a single host) can still be sitting on a real
-  host-set gap for the app's broader surface — check the orphan list for the
-  brand again even when you already know it was "just added."**
-  `microsoft-rewards.yml` was merged days earlier (#3027) as exactly one
-  host (`ms-sso.copilot.microsoft.com`, an AI-category sign-in carve-out).
-  This pass's `orphanHosts` sweep surfaced ~212 proportional min/7d of real
-  Bing-app traffic (search + Rewards points, concentrated on one kid's
-  iPad) that the narrow template doesn't cover. Extended the SAME template's
-  `hosts:`/`shared_hosts:` rather than authoring a second app for the same
-  physical app binary, and updated its pinned `AppTemplatesSpec` test in the
-  same PR rather than leaving the narrow assertion to fail or rot.
-- **2026-12-07 (#3028)** — **Two Microsoft-owned domains can both land in
-  the same Microsoft-owned `/16` and still deserve different `hosts:` vs
-  `shared_hosts:` treatment, based on what CDN actually answers, not on
-  whose name is in the hostname.** All of `www.bing.com`,
-  `rewards.bing.com`, and four `*.microsoftapp.net` backend hosts resolved
-  into `150.171.0.0/16` (Microsoft Corporation per whois) — but the
-  `bing.com` subdomains terminate on Bing's own `ax-msedge.net`/
-  `trafficmanager.net` edge (Microsoft-exclusive, Class 2 same as
-  `kastatic.org`), while the `*.microsoftapp.net` ones CNAME through
-  `*.azurefd.net` (Azure Front Door, a genuinely multi-tenant product any
-  Azure customer can provision) before landing in the same `/16`. **Don't
-  stop at "same whois org" or "same /16" as the collateral test — trace the
-  CNAME chain to the actual terminal CDN product** (own-brand edge vs.
-  generic multi-tenant PaaS) the same way the `*.cloudfunctions.net`/
-  `*.run.app` lesson (#2955) already established for AWS/GCP; it applies
-  just as much to Azure Front Door / Azure CDN (`*.azurefd.net`,
-  `*.azureedge.net`).
+- **2026-12-07 (#3028)** — **GOT THIS WRONG IN THE FIRST DRAFT, caught by
+  independent review: widening an "allow carve-out" template's host-set is
+  not the same move as widening an ordinary app's host-set, because the
+  carve-out template's whole purpose is to be set Allowed.** First draft
+  folded a genuine host-set gap — the Bing app's own search + Rewards
+  surface, ~212 proportional min/7d, found via this pass's `orphanHosts`
+  sweep — directly into `microsoft-rewards.yml` (#3027's single-host AI
+  sign-in carve-out for `ms-sso.copilot.microsoft.com`), reasoning it was
+  "one physical app." That ignored what the template's own header already
+  said: `exempt_from_daily` defaults TRUE (`V28__apps.sql:36`) and an
+  Allowed/TimeLimited-under-cap app's hosts carve into `extraAllowed`,
+  which beats Paused/Schedule/daily-limit blocks. Widening the host-set
+  would have meant: the moment an operator sets `microsoft-rewards` to
+  Allowed for its documented sign-in-only purpose, general Bing search
+  becomes unblockable and off the daily cap too — a real behavior change
+  the PR never mentioned. **When a genuine host-set gap sits on a template
+  whose own comment says "not a usage bucket" / "this is a carve-out, not
+  general access," that is a signal to ship a SEPARATE template, not to
+  widen the carve-out** — fixed by shipping `bing.yml` alongside the
+  untouched `microsoft-rewards.yml`. Check what an existing template's own
+  header says it's FOR before adding hosts to it, not just what app the
+  traffic belongs to.
+- **2026-12-07 (#3028)** — **GOT THIS WRONG IN THE FIRST DRAFT TOO, same
+  review pass: don't generalize one `dig` result across a whole brand's
+  subdomains — trace each host's OWN CNAME chain.** First draft claimed
+  every observed `bing.com` host (`www.bing.com`, `rewards.bing.com`, the
+  numbered/lettered redirect hosts) landed in Microsoft's own
+  `150.171.0.0/16`, because a couple of them did. Re-checked individually:
+  `www.bing.com` / `th.bing.com` / `r.bing.com` actually resolve through
+  `edgekey.net` → `akamaiedge.net` (Akamai's own multi-tenant edge,
+  `23.45.123.x` / `23.211.124.x`) — a real third-party shared CDN, not
+  Microsoft's exclusive pool. Only `rewards.bing.com`/`c.bing.com`/
+  `4.bing.com`/`platform.bing.com`/`www2.bing.com`/`tse4.mm.bing.net` are on
+  Bing's own `ax-msedge.net`/`trafficmanager.net` edge
+  (`150.171.0.0/16`, Microsoft Corporation per whois). The two groups are
+  still both acceptable to keep (Akamai-backed ones are README Class 2 —
+  the app's own dedicated-bytes search hosts, same as `kastatic.org`/
+  `jtvnw.net`) but the WRITE-UP calling them all "Microsoft-exclusive" was
+  simply false, and this is exactly the mistake the skill's own #2762
+  entry already warned about ("a `dig` snapshot is a SAMPLE, not the
+  host's IP set... never justify keeping or excluding a host with a claim
+  about which pools it does or doesn't share" without checking each one).
+  Separately, four `*.microsoftapp.net` backend hosts CNAME through Azure
+  Front Door (`*.azurefd.net`) to a DIFFERENT address in the same
+  `150.171.0.0/16` — Azure Front Door is itself a multi-tenant product any
+  Azure customer can provision, so "same whois /16" doesn't even imply
+  "same CDN product": these four are `shared_hosts:`, not `hosts:`. **Dig
+  every host in a cluster individually before writing a collateral claim
+  that covers more than one of them** — the `*.cloudfunctions.net`/
+  `*.run.app` lesson (#2955) generalizes to Azure Front Door/CDN too.
 - **2026-11-30 (#3019)** — **A naive `grep -o '<title>[^<]*</title>'` check
   can silently match the WRONG `<title>` element, and the fix is to check
   what actually matched, not to invent an explanation for why it looks odd.**

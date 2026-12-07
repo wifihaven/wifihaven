@@ -44,9 +44,11 @@ LEGO's `cs.analytics.lego.com`/`sentry.thelegogroup.com`) and ad-tech
 
 **Microsoft Rewards / Bing app host-set gap.** `microsoft-rewards.yml`
 (merged this same week, #3027, as a single-host AI-category sign-in carve-out
-for `ms-sso.copilot.microsoft.com`) sits on real recurring Bing app traffic
-the template doesn't cover. Aggregate proportional seconds over the week,
-concentrated on Octavius's iPad (profile 7):
+for `ms-sso.copilot.microsoft.com`) is a narrow allow carve-out, not a usage
+bucket — but the Bing app's own search + Rewards surface, which drives this
+household's traffic through that same physical app, had no template of its
+own at all. Aggregate proportional seconds over the week, concentrated on
+Octavius's iPad (profile 7):
 
 | host | proportionalSeconds | presenceSeconds |
 |---|---:|---:|
@@ -77,22 +79,28 @@ confirms the same subdomain set at 307 hits / 132 MB over 30 days.
   `rewards.bing.com` both presented genuine Microsoft-issued TLS certs
   (`O=Microsoft Corporation`, Microsoft TLS CA), not our own block page —
   confirmed real, reachable, not something we're dropping.
-- **DNS resolution:** `www.bing.com` / `rewards.bing.com` / `th.bing.com` /
-  `r.bing.com` / `c.bing.com` / `4.bing.com` / `platform.bing.com` /
-  `www2.bing.com` / `tse4.mm.bing.net` all resolve via Bing's own
-  `ax-msedge.net` / `trafficmanager.net` / `akamaiedge.net` edge, landing on
-  `150.171.0.0/16` — confirmed via whois as Microsoft Corporation's own
-  block, not a generic third-party pool. Treated as Class 2 (Microsoft-wide
-  shared, not arbitrary-third-party-shared) consistent with `kastatic.org`
-  elsewhere in the catalog.
-- `gateway.bingviz.microsoftapp.net`, `bingapiauth.sapphire.microsoftapp.net`,
-  `bingclientmsa.sapphire.microsoftapp.net`, `bingapp.microsoft.com` all
-  CNAME through `*.azurefd.net` (Azure Front Door) to `150.171.109.x` —
-  **still inside Microsoft's own `150.171.0.0/16`**, but Azure Front Door
-  is a genuinely multi-tenant product open to any Azure customer, so these
-  four are listed as `shared_hosts:` (co-presence credit, carved into
-  `extraAllowed` in Allowed mode same as `onenote.yml`'s Office Online
-  backends) rather than `hosts:`.
+- **DNS resolution — two different CDN pools, not one.** First draft of
+  this pass's write-up claimed every `bing.com` host landed in Microsoft's
+  own `150.171.0.0/16`. That is wrong for three of them, caught by
+  independent review:
+  - `www.bing.com`, `th.bing.com`, `r.bing.com` resolve through
+    `edgekey.net` → `akamaiedge.net` — Akamai's own multi-tenant edge
+    (`23.45.123.x` / `23.211.124.x` on 2026-12-07), a genuine third-party
+    shared CDN. Accepted anyway: README Class 2 (a branded host on a shared
+    CDN carrying the app's real dedicated bytes — same disposition as
+    `kastatic.org`/`jtvnw.net` elsewhere in the catalog), not stripped,
+    because these three ARE the search surface.
+  - `rewards.bing.com`, `c.bing.com`, `4.bing.com`, `platform.bing.com`,
+    `www2.bing.com`, `tse4.mm.bing.net` resolve through
+    `trafficmanager.net` → `ax-msedge.net`, landing on `150.171.0.0/16`
+    (Microsoft Corporation per whois) — Bing/MSN's own edge, not shared
+    with arbitrary third parties.
+  - `gateway.bingviz.microsoftapp.net`, `bingapiauth.sapphire.
+    microsoftapp.net`, `bingclientmsa.sapphire.microsoftapp.net`,
+    `bingapp.microsoft.com` CNAME through Azure Front Door (`*.azurefd.net`)
+    to `150.171.109.x` — still inside the same Microsoft `/16`, but Azure
+    Front Door is itself a multi-tenant product open to any Azure customer,
+    so these four are `shared_hosts:`, not `hosts:`.
 - `bat.bing.com` is Bing Ads / UET conversion tracking — excluded as
   ad-tech, same disposition as `doubleclick.net`/`googletagmanager.com`
   elsewhere in the catalog.
@@ -104,12 +112,31 @@ confirms the same subdomain set at 307 hits / 132 MB over 30 days.
   including it would widen the suffix match to any future Bing subdomain
   rather than the ones actually observed.
 
-**Action:** extended `microsoft-rewards.yml`'s `hosts:`/`shared_hosts:`
-rather than authoring a second template, since this is one physical app (the
-Bing app for iOS/Android/web) whose AI-carve-out host was already templated
-this week. Pinned test `AppTemplatesSpec` updated to assert the full set.
+### Decision: a separate template, not an extension of microsoft-rewards.yml
+
+**First draft of this pass folded the above host-set into
+`microsoft-rewards.yml` itself, reasoning it was one physical Bing app.
+Independent review caught a real behavior change that draft never
+disclosed**: `microsoft-rewards.yml` exists so an operator can set it to
+Allowed and carve exactly `ms-sso.copilot.microsoft.com` past an AI-category
+block — its own header says "not a usage bucket" and that widening the host
+set "would only widen the carve." But `exempt_from_daily` defaults TRUE
+(`V28__apps.sql:36`), and an Allowed app's hosts (and a TimeLimited app's
+under-cap hosts) carve into `extraAllowed`, which beats Paused / Schedule /
+daily-limit blocks (`ProfileAppDispositions.scala`). Folding general Bing
+search into that template would have meant: the moment an operator sets
+`microsoft-rewards` to Allowed for its documented sign-in purpose, general
+Bing search becomes unblockable during every other block type AND exempt
+from the daily cap — silently, with no mention in the PR.
+
+**Fix: kept `microsoft-rewards.yml` exactly as merged in #3027 (single host,
+no shared_hosts), and shipped the Bing search + Rewards surface as a new,
+separate template (`bing.yml`)** that an operator independently assigns
+Allowed / TimeLimited / Blocked, same as any other app. The two templates
+share no hosts (`bing.yml` does not include `ms-sso.copilot.microsoft.com`,
+since Copilot sign-in is unrelated to search/Rewards).
 
 ## Conclusion
 
-One app template extended (`microsoft-rewards`), no new app, no blocklist
-entry. Shipped as a regular app-catalog-pass PR referencing #3028.
+One new app template (`bing`), no change to `microsoft-rewards`, no
+blocklist entry. Shipped as a regular app-catalog-pass PR referencing #3028.
