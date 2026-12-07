@@ -27,6 +27,19 @@ Declarative config for everything Cloudflare-side (#613):
   cannot complete it). support@ and press@ were routed to Plain and the press
   Email Worker until #2959 removed them; they no longer receive mail.
 
+- **Home-server prod tunnel** (#3024, `tunnel.tf`): the remotely managed
+  Cloudflare Tunnel `wifihaven-home`, its ingress (`api`, `api-home` →
+  `http://localhost:<api_origin_port>`, `ssh` → `ssh://localhost:22`), the
+  proxied `api-home` / `ssh` CNAMEs, and a Cloudflare Access app on
+  `ssh.wifihaven.net` that admits only `ssh_access_emails`. `api.wifihaven.net`
+  follows `api_prod_origin`: `"render"` (today) or `"tunnel"` (the cutover flip).
+  The tunnel secret is generated here, so the HCP state now holds a secret;
+  `terraform output -raw home_tunnel_token` gives the connector token for the
+  server. Server side: [`deploy/operator-prod/README.md`](../../deploy/operator-prod/README.md).
+  The CI token additionally needs `Account / Cloudflare Tunnel / Edit` and
+  `Account / Access: Apps and Policies / Edit`, and Zero Trust must be set up
+  on the account once (team name + the free plan) in the dash.
+
 **Not managed here**: the zone itself (added once via the dash; NS flip at the
 registrar is a one-shot manual step), and the GitHub repo secrets.
 
@@ -70,6 +83,8 @@ edit the HCL, open a PR, and the apply happens on merge.
 3. Cloudflare API token scopes:
    - `Account / Cloudflare Pages / Edit`
    - `Zone / DNS / Edit` (scoped to the wifihaven.net zone)
+   - `Account / Cloudflare Tunnel / Edit` and
+     `Account / Access: Apps and Policies / Edit` (#3024, `tunnel.tf`)
 4. Terraform ≥ 1.6 installed (`brew install terraform`).
 
 ## Required secrets / token scope
@@ -79,7 +94,7 @@ The CI apply needs two repo secrets:
 | Secret | Purpose | Notes |
 |--------|---------|-------|
 | `TF_API_TOKEN` | HCP Terraform state-backend auth | User/team token from app.terraform.io → Account settings → Tokens. |
-| `CLOUDFLARE_DNS_API_TOKEN` (preferred) or `CLOUDFLARE_API_TOKEN` | Cloudflare provider auth | Needs **both** `Account / Cloudflare Pages / Edit` **and** `Zone / DNS / Edit` on wifihaven.net. |
+| `CLOUDFLARE_DNS_API_TOKEN` (preferred) or `CLOUDFLARE_API_TOKEN` | Cloudflare provider auth | Needs **both** `Account / Cloudflare Pages / Edit` **and** `Zone / DNS / Edit` on wifihaven.net, plus `Account / Cloudflare Tunnel / Edit` and `Account / Access: Apps and Policies / Edit` (#3024). |
 
 > ⚠️ **Token-scope caveat.** The existing `CLOUDFLARE_API_TOKEN` secret was
 > created for the Pages `wrangler` deploys (`master-api-ui.yml`) and may carry

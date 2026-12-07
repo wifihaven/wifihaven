@@ -36,13 +36,17 @@
 #                            only used when metrics enabled)
 #   WIFIHAVEN_GRAFANA_PORT   host port for Grafana        (default: 3000,
 #                            only used when metrics enabled)
+#   WIFIHAVEN_UPDATE_INTERVAL how often the auto-update timer pulls :latest,
+#                            as a systemd timespan (e.g. 5min, 1h, 1d).
+#                            Default: 1d. The operator's prod box uses 5min
+#                            so merges reach prod promptly (#3024).
 #   WIFIHAVEN_NONINTERACTIVE if set, never prompt; fail if any value missing.
 
 set -euo pipefail
 
 case "${1:-}" in
   -h|--help)
-    sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
 esac
@@ -213,6 +217,31 @@ prompt WIFIHAVEN_API_BIND       "Bind address (0.0.0.0 or 127.0.0.1)"         "0
 prompt WIFIHAVEN_UI_ALLOWED_HOSTS \
                                 "Admin UI hostname(s) (comma-sep, blank = none)" \
                                 ""
+
+# update_interval_dropin: print a systemd drop-in for wifihaven-update.timer
+# that replaces its OnUnitActiveSec with $1 (#3024). Prints nothing for the
+# shipped default (1d), so customer installs carry no override. Returns
+# non-zero for anything that isn't a plain systemd timespan, so a typo can't
+# be written into a unit file.
+update_interval_dropin() {
+  local interval="$1"
+  if ! [[ "$interval" =~ ^[0-9]+[a-z]*( [0-9]+[a-z]*)*$ ]]; then
+    echo "invalid WIFIHAVEN_UPDATE_INTERVAL '${interval}' (want e.g. 5min, 1h, 1d)" >&2
+    return 1
+  fi
+  [ "$interval" = "1d" ] && return 0
+  printf '%s\n' \
+    "# Written by deploy/install.sh from WIFIHAVEN_UPDATE_INTERVAL (#3024)." \
+    "[Timer]" \
+    "OnUnitActiveSec=" \
+    "OnUnitActiveSec=${interval}"
+}
+
+# Validate the update interval up front so a typo fails the install here,
+# not after the stack is already up.
+WIFIHAVEN_UPDATE_INTERVAL="${WIFIHAVEN_UPDATE_INTERVAL:-1d}"
+UPDATE_DROPIN="$(update_interval_dropin "$WIFIHAVEN_UPDATE_INTERVAL")" \
+  || die "WIFIHAVEN_UPDATE_INTERVAL must be a systemd timespan such as 5min or 1d"
 
 # Opt-in metrics stack (#1207, #1328). Off by default; non-interactive
 # installs default off. When on we also fetch the overlay files, generate a
@@ -601,7 +630,8 @@ fi
 # ── 9b. Install auto-update timer ─────────────────────────────────────────
 #
 # Drops wifihaven-update.service + .timer into /etc/systemd/system/ and
-# enables the timer so the host pulls a fresh image every 5 minutes. This
+# enables the timer so the host pulls a fresh image daily, or every
+# WIFIHAVEN_UPDATE_INTERVAL when set (a drop-in overrides the timer). This
 # is what closes the deploy gap for issue #254: without it, fixes that
 # land on `main` don't reach existing installs until someone ssh's in to
 # run update.sh by hand.
@@ -626,15 +656,13 @@ else
         -o "${UNIT_TMP}/wifihaven-update.service" \
      && curl -fsSL "${REPO_RAW}/deploy/systemd/wifihaven-update.timer" \
         -o "${UNIT_TMP}/wifihaven-update.timer"; then
-    # The shipped unit hard-codes /opt/wifihaven/deploy as the
-    # WorkingDirectory (matches the documented system-wide install
-    # path). Patch it to the actual install dir so user-mode installs
-    # at $HOME/.wifihaven also get auto-update.
-    if [ "$WIFIHAVEN_INSTALL_DIR" != "/opt/wifihaven" ]; then
-      sed -i.bak "s|^WorkingDirectory=/opt/wifihaven/deploy$|WorkingDirectory=${WIFIHAVEN_INSTALL_DIR}|" \
-        "${UNIT_TMP}/wifihaven-update.service"
-      rm -f "${UNIT_TMP}/wifihaven-update.service.bak"
-    fi
+    # The shipped unit hard-codes /opt/wifihaven (the documented
+    # system-wide install path) as the WorkingDirectory. Patch it to the
+    # actual install dir so user-mode installs at $HOME/.wifihaven also get
+    # auto-update. A no-op for /opt/wifihaven installs.
+    sed -i.bak "s|^WorkingDirectory=/opt/wifihaven$|WorkingDirectory=${WIFIHAVEN_INSTALL_DIR}|" \
+      "${UNIT_TMP}/wifihaven-update.service"
+    rm -f "${UNIT_TMP}/wifihaven-update.service.bak"
 
     install_ok=1
     $SUDO install -m 0644 "${UNIT_TMP}/wifihaven-update.service" \
@@ -642,10 +670,22 @@ else
     $SUDO install -m 0644 "${UNIT_TMP}/wifihaven-update.timer" \
       /etc/systemd/system/wifihaven-update.timer || install_ok=0
 
+    # Per-install poll interval (#3024). The default (1d) writes no drop-in
+    # and removes a stale one, so re-installing with the default reverts.
+    DROPIN_DIR=/etc/systemd/system/wifihaven-update.timer.d
+    if [ -n "$UPDATE_DROPIN" ]; then
+      printf '%s\n' "$UPDATE_DROPIN" > "${UNIT_TMP}/interval.conf"
+      $SUDO install -d -m 0755 "$DROPIN_DIR" || install_ok=0
+      $SUDO install -m 0644 "${UNIT_TMP}/interval.conf" \
+        "${DROPIN_DIR}/interval.conf" || install_ok=0
+    else
+      $SUDO rm -f "${DROPIN_DIR}/interval.conf"
+    fi
+
     if [ "$install_ok" -eq 1 ] \
        && $SUDO systemctl daemon-reload \
        && $SUDO systemctl enable --now wifihaven-update.timer; then
-      ok "wifihaven-update.timer enabled (polls ghcr.io daily)"
+      ok "wifihaven-update.timer enabled (polls ghcr.io every ${WIFIHAVEN_UPDATE_INTERVAL})"
       ok "Disable with:  ${SUDO:+sudo }systemctl disable --now wifihaven-update.timer"
     else
       warn "Could not install/enable wifihaven-update.timer."
@@ -680,7 +720,7 @@ Next steps:
   2. Log in at ${API_URL} as 'admin' and head to Routers → Add router to
      enroll your OpenWRT gateway. Then follow docs/install-openwrt.md.
 
-  Auto-update is on by default (wifihaven-update.timer, every 5 minutes).
+  Auto-update is on by default (wifihaven-update.timer, every ${WIFIHAVEN_UPDATE_INTERVAL}).
   To turn it off: ${SUDO:+sudo }systemctl disable --now wifihaven-update.timer
      See docs/deploy.md §1.3.
 EOF

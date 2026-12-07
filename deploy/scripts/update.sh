@@ -6,7 +6,8 @@
 # postgres stays put unless its image was bumped, and the api restarts
 # only when there's actually a new build to roll out.
 #
-# Also refreshes docker-compose.prod.yml from the repo before pulling, so
+# Also refreshes docker-compose.prod.yml (and any other in-repo compose
+# overlay listed in compose.env) from the repo before pulling, so
 # new env vars / service additions in a release reach the container instead
 # of silently no-opping against a stale local compose file.
 #
@@ -18,7 +19,6 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
 REPO_RAW="${WIFIHAVEN_REPO_RAW:-https://raw.githubusercontent.com/wifihaven/wifihaven/main}"
-COMPOSE_URL="${REPO_RAW}/deploy/docker-compose.prod.yml"
 REPO_REF="${WIFIHAVEN_REPO_REF:-main}"
 REPO_TARBALL_URL="${WIFIHAVEN_REPO_TARBALL_URL:-https://github.com/wifihaven/wifihaven/archive/refs/heads/${REPO_REF}.tar.gz}"
 
@@ -35,17 +35,29 @@ metrics_enabled() {
   return 1
 }
 
-# Refresh docker-compose.prod.yml from main. Preserve the old file as .bak
-# so a network blip doesn't wipe out a working install.
-if [ -f docker-compose.prod.yml ]; then
-  cp docker-compose.prod.yml docker-compose.prod.yml.bak
-fi
-if curl -fsSL "$COMPOSE_URL" -o docker-compose.prod.yml.new; then
-  mv docker-compose.prod.yml.new docker-compose.prod.yml
-else
-  echo "warn: failed to fetch $COMPOSE_URL; keeping existing docker-compose.prod.yml" >&2
-  rm -f docker-compose.prod.yml.new
-fi
+# Refresh a compose file from main. Preserve the old file as .bak so a
+# network blip doesn't wipe out a working install.
+refresh_compose_file() {
+  local f="$1" url="${REPO_RAW}/deploy/$1"
+  [ -f "$f" ] && cp "$f" "$f.bak"
+  if curl -fsSL "$url" -o "$f.new"; then
+    mv "$f.new" "$f"
+  else
+    echo "warn: failed to fetch $url; keeping existing $f" >&2
+    rm -f "$f.new"
+  fi
+}
+
+# docker-compose.prod.yml always, plus every other in-repo overlay that
+# compose.env layers in (e.g. docker-compose.operator-prod.yml, #3024). The
+# metrics overlay is refreshed from the tarball below with its dashboards.
+refresh_compose_file docker-compose.prod.yml
+for f in "${COMPOSE_FILE_ARGS[@]}"; do
+  case "$f" in
+    -f|docker-compose.prod.yml|docker-compose.metrics.yml) ;;
+    docker-compose.*.yml) refresh_compose_file "$f" ;;
+  esac
+done
 
 # Refresh the metrics overlay + dashboards when enabled. The
 # grafana/dashboards/ directory isn't enumerable over raw URLs, so we pull a

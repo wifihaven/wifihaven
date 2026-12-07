@@ -1,6 +1,10 @@
 [Unit]
-Description=WifiHaven API auto-update timer (poll ghcr.io daily)
+Description=WifiHaven API auto-update timer (poll ghcr.io; daily by default)
 
+# The interval is per install: install.sh writes
+# /etc/systemd/system/wifihaven-update.timer.d/interval.conf from
+# WIFIHAVEN_UPDATE_INTERVAL to override OnUnitActiveSec. Customer installs keep
+# the daily default; the operator's prod box polls every 5min (#3024).
 [Timer]
 OnBootSec=5min
 OnUnitActiveSec=1d

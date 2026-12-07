@@ -5,7 +5,10 @@
 #     wifihaven (SPA), wifihaven-staging (SPA), wifihaven-www (marketing).
 #   - Five Pages custom domains (apex, www, staging, app, app-staging). apex/www
 #     front the marketing project; app/app-staging front the SPA (#1842).
-#   - Two DNS-only CNAMEs pointing api / api-staging at Render.
+#   - CNAMEs for api / api-staging. api-staging is DNS-only to Render; api
+#     follows var.api_prod_origin (Render, or the home tunnel — #3024).
+#   - The wifihaven-home Cloudflare Tunnel, its ingress, the api-home / ssh
+#     hostnames and the SSH Access app (tunnel.tf, #3024).
 #
 # Does NOT manage:
 #   - The wifihaven.net zone itself (added once via the Cloudflare dash; NS
@@ -30,8 +33,10 @@
 #     the script-src allowlist and its pin in web/src/security-headers.test.ts.
 #
 # State: remote backend on HCP Terraform (the `cloud {}` block below), free
-# tier, with native state locking. The state holds resource IDs but no secrets
-# (the API token comes from CLOUDFLARE_API_TOKEN env, not a tfvars file).
+# tier, with native state locking. The API token comes from
+# CLOUDFLARE_API_TOKEN env, not a tfvars file. Since #3024 the state also holds
+# one secret: the home tunnel's generated secret and connector token
+# (tunnel.tf) — treat workspace access accordingly.
 # Applies are CI-driven on merge to main via
 # .github/workflows/master-cloudflare.yml; see README.md for the one-time
 # backend setup + local-state migration runbook (#1357, formerly the
@@ -59,6 +64,11 @@ terraform {
     cloudflare = {
       source  = "cloudflare/cloudflare"
       version = "~> 4.40"
+    }
+    # Generates the home tunnel's secret (tunnel.tf, #3024).
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
     }
   }
 }
@@ -136,10 +146,10 @@ resource "cloudflare_pages_domain" "app_staging" {
   domain       = "app-staging.wifihaven.net"
 }
 
-# ── DNS: API CNAMEs to Render ───────────────────────────────────────────────
-# DNS-only (grey cloud). Proxying through Cloudflare's edge would terminate
-# TLS at Cloudflare and require additional work for the API to read the real
-# client IP — out of scope.
+# ── DNS: API CNAMEs ─────────────────────────────────────────────────────────
+# The Render targets are DNS-only (grey cloud): Render terminates TLS. The home
+# tunnel target (#3024) is necessarily proxied; behind it the API sees the
+# client IP in X-Forwarded-For, which clientIp() in Routes.scala reads.
 
 resource "cloudflare_record" "spf" {
   zone_id = var.zone_id
@@ -318,14 +328,19 @@ resource "cloudflare_record" "spa_app_staging" {
 # the staging SPA. (The apex `/blocked` router-compat shim was likewise dropped:
 # existing routers were re-pointed to app.wifihaven.net; see openwrt/install.sh.)
 
+# api.wifihaven.net follows var.api_prod_origin (#3024). "render" keeps the
+# original DNS-only CNAME to Render (#613). "tunnel" points it at the
+# wifihaven-home Cloudflare Tunnel (tunnel.tf), which must be proxied: the
+# cfargotunnel.com target only answers through Cloudflare's edge. Flipping it
+# is the DNS step of the #3024 cutover — an in-place update of this record.
 resource "cloudflare_record" "api_prod" {
   zone_id = var.zone_id
   name    = "api"
   type    = "CNAME"
-  content = var.api_prod_cname_target
-  proxied = false
+  content = var.api_prod_origin == "tunnel" ? cloudflare_zero_trust_tunnel_cloudflared.home.cname : var.api_prod_cname_target
+  proxied = var.api_prod_origin == "tunnel"
   ttl     = 1 # auto
-  comment = "Render wifihaven-api-prod (#613)"
+  comment = var.api_prod_origin == "tunnel" ? "Cloudflare Tunnel wifihaven-home — prod API (#3024)" : "Render wifihaven-api-prod (#613)"
 }
 
 resource "cloudflare_record" "api_staging" {

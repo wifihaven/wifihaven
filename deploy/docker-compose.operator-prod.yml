@@ -1,0 +1,67 @@
+# Operator prod overlay (#3024): layered on docker-compose.prod.yml for the
+# hosted prod API (api.wifihaven.net) running on the operator's home server.
+# Customer self-hosted installs do NOT use this file.
+#
+#   docker compose -f docker-compose.prod.yml \
+#                  -f docker-compose.operator-prod.yml --env-file .env up -d
+#
+# install.sh/compose.env + update.sh layer it automatically once compose.env
+# lists it; see deploy/operator-prod/README.md for the one-time setup.
+#
+# Traffic reaches the API only through cloudflared on the host (Cloudflare
+# Tunnel, managed in infra/cloudflare). Bind the API to loopback in .env
+# (WIFIHAVEN_API_BIND=127.0.0.1) so it is never exposed on the LAN, and pick a
+# port that doesn't collide with the dev stack on the same box
+# (WIFIHAVEN_API_PORT=8081). That port must match `api_origin_port` in
+# infra/cloudflare/terraform.tfvars.
+
+# The dev stack on this box is compose project "wifihaven" (the install dir
+# name). A distinct project keeps prod's containers, network and pgdata volume
+# from colliding with it.
+name: wifihaven-prod
+
+services:
+  postgres:
+    # Sizing (#3024): prod Postgres is ~7 GB on disk with a small working set,
+    # but the box also runs Plex, whose transcodes stall the QLC NVMe and push
+    # the kernel into swap. Give Postgres its own 1 GB of shared_buffers so its
+    # hot pages don't depend on the page cache Plex competes for, and spread
+    # checkpoints out so continuous ingest writes arrive as fewer, smoother
+    # bursts on a drive that slows down under sustained writes.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - effective_cache_size=3GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - wal_compression=on
+      - -c
+      - max_wal_size=4GB
+      - -c
+      - checkpoint_timeout=15min
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - random_page_cost=1.1
+    # shared_buffers needs /dev/shm room beyond Docker's 64 MB default for
+    # parallel-query dynamic shared memory.
+    shm_size: 1g
+    # Soft reservation: under memory pressure the kernel reclaims from other
+    # containers first. The hard cap stops a runaway query from taking the box.
+    mem_reservation: 1536m
+    mem_limit: 3g
+
+  api:
+    # The base file passes only the self-hosted subset of env vars. Prod needs
+    # the full hosted set (Stripe, email, Loki, metrics token, CORS/ws
+    # origins, pool size, heap), so hand the container the whole .env. Keys
+    # the base file sets explicitly (DB host/port, HTTP port) still win.
+    # See deploy/operator-prod/env.example for the keys.
+    env_file:
+      - .env
+    mem_limit: 2g
