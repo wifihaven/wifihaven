@@ -262,6 +262,35 @@ above is now wrong, fix the step too — don't just log around it.
 
 ## Learnings log (newest first)
 
+- **2026-12-07 (#3028)** — **A template merged THIS SAME WEEK for a narrow
+  reason (an allow carve-out, a single host) can still be sitting on a real
+  host-set gap for the app's broader surface — check the orphan list for the
+  brand again even when you already know it was "just added."**
+  `microsoft-rewards.yml` was merged days earlier (#3027) as exactly one
+  host (`ms-sso.copilot.microsoft.com`, an AI-category sign-in carve-out).
+  This pass's `orphanHosts` sweep surfaced ~212 proportional min/7d of real
+  Bing-app traffic (search + Rewards points, concentrated on one kid's
+  iPad) that the narrow template doesn't cover. Extended the SAME template's
+  `hosts:`/`shared_hosts:` rather than authoring a second app for the same
+  physical app binary, and updated its pinned `AppTemplatesSpec` test in the
+  same PR rather than leaving the narrow assertion to fail or rot.
+- **2026-12-07 (#3028)** — **Two Microsoft-owned domains can both land in
+  the same Microsoft-owned `/16` and still deserve different `hosts:` vs
+  `shared_hosts:` treatment, based on what CDN actually answers, not on
+  whose name is in the hostname.** All of `www.bing.com`,
+  `rewards.bing.com`, and four `*.microsoftapp.net` backend hosts resolved
+  into `150.171.0.0/16` (Microsoft Corporation per whois) — but the
+  `bing.com` subdomains terminate on Bing's own `ax-msedge.net`/
+  `trafficmanager.net` edge (Microsoft-exclusive, Class 2 same as
+  `kastatic.org`), while the `*.microsoftapp.net` ones CNAME through
+  `*.azurefd.net` (Azure Front Door, a genuinely multi-tenant product any
+  Azure customer can provision) before landing in the same `/16`. **Don't
+  stop at "same whois org" or "same /16" as the collateral test — trace the
+  CNAME chain to the actual terminal CDN product** (own-brand edge vs.
+  generic multi-tenant PaaS) the same way the `*.cloudfunctions.net`/
+  `*.run.app` lesson (#2955) already established for AWS/GCP; it applies
+  just as much to Azure Front Door / Azure CDN (`*.azurefd.net`,
+  `*.azureedge.net`).
 - **2026-11-30 (#3019)** — **A naive `grep -o '<title>[^<]*</title>'` check
   can silently match the WRONG `<title>` element, and the fix is to check
   what actually matched, not to invent an explanation for why it looks odd.**

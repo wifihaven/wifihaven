@@ -32,5 +32,52 @@ icon_type: url
 #
 # The fleet-wide cause (the AI category dropping identity-pool addresses for
 # every household) is #3025; this template is the per-profile workaround.
+#
+# #3028 (2026-12-07 app-catalog pass): extended into the app's real host-set.
+# 30d kid traffic (Octavius's iPad, profile 7) showed ~212 proportional
+# minutes/7d across www.bing.com (search), rewards.bing.com (points), the
+# numbered thumbnail/redirect hosts and the app's own auth/visual-search
+# backends — sustained engagement (search-for-points), not a stray ping. This
+# is one physical app (Bing for iOS/Android/web), so its full surface goes
+# here rather than a second template.
+#
+# www.bing.com / rewards.bing.com / th.bing.com / r.bing.com / c.bing.com /
+# 4.bing.com / platform.bing.com / www2.bing.com / tse4.mm.bing.net all
+# resolve via Bing's own ax-msedge.net / trafficmanager.net / akamaiedge.net
+# edge (150.171.0.0/16, Microsoft Corporation per whois) — the same
+# Microsoft-branded CDN pattern already accepted for Bing-only traffic
+# elsewhere in the catalog (kastatic.org-class Class 2 risk: shared across
+# Bing/MSN, not arbitrary third parties).
+#
+# gateway.bingviz.microsoftapp.net (visual search), bingapiauth.sapphire. /
+# bingclientmsa.sapphire.microsoftapp.net (app auth/MSA) and
+# bingapp.microsoft.com all CNAME through Azure Front Door (*.azurefd.net,
+# 150.171.109.x) — a genuinely multi-tenant Azure product open to any Azure
+# customer, not Microsoft-exclusive, so these are `shared_hosts:` (co-presence
+# credit while a distinctive Bing host above is live; still carved into
+# extraAllowed in Allowed mode, same collateral shape as onenote.yml's Office
+# Online backends) rather than `hosts:`.
+#
+# Deliberately excluded: bat.bing.com (Bing Ads/UET conversion tracking —
+# ad-tech, same disposition as doubleclick.net/googletagmanager.com
+# elsewhere in the catalog); bingtravelms.azureedge.net (~50s/7d, a travel
+# widget on bare azureedge.net — generic multi-tenant Azure CDN with no
+# Microsoft-branded hostname of its own, not worth the collateral for the
+# volume); bare bing.com apex (negligible traffic, would widen the suffix
+# match to any future Bing subdomain rather than the observed ones above).
 hosts:
   - ms-sso.copilot.microsoft.com
+  - www.bing.com
+  - rewards.bing.com
+  - th.bing.com
+  - r.bing.com
+  - c.bing.com
+  - 4.bing.com
+  - platform.bing.com
+  - www2.bing.com
+  - tse4.mm.bing.net
+shared_hosts:
+  - gateway.bingviz.microsoftapp.net
+  - bingapiauth.sapphire.microsoftapp.net
+  - bingclientmsa.sapphire.microsoftapp.net
+  - bingapp.microsoft.com

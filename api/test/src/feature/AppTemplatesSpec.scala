@@ -574,21 +574,44 @@ object AppTemplatesSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres
         assertTrue(hosts.forall(h => !h.contains("courier")))
       }
     },
-    test("microsoft-rewards template carries only the Bing app's sign-in host (#3026)") {
-      // The Bing app signs in through ms-sso.copilot.microsoft.com, which the AI category's
-      // `copilot.microsoft.com` entry suffix-matches. The host CNAMEs to Microsoft's identity
-      // pool, not to Copilot chat, so an Allowed carve of exactly this host restores sign-in
-      // without opening chat. Pin the set: copilot.microsoft.com itself would carve chat, and
-      // login.live.com / rewards.bing.com are not blocked and would only widen the carve.
+    test(
+      "microsoft-rewards template keeps the AI sign-in carve-out and the Bing app's own surface (#3026/#3028)",
+    ) {
+      // ms-sso.copilot.microsoft.com is the AI-category carve-out from #3026: it CNAMEs to
+      // Microsoft's identity pool, not to Copilot chat, so an Allowed carve of exactly this host
+      // restores sign-in without opening chat. copilot.microsoft.com itself would carve chat and
+      // must stay out. #3028 extended the template to the rest of the Bing app's observed
+      // surface (search + Rewards points) on Bing's own ax-msedge.net/trafficmanager.net edge;
+      // bat.bing.com (ad tracking) and the bare bing.com apex stay out. The Azure-Front-Door-backed
+      // app auth/visual-search backends are `shared_hosts`, not `hosts`, since azurefd.net is a
+      // multi-tenant Azure product open to any Azure customer.
       for {
         templates <- AppTemplates.loadAll()
       } yield {
-        val rewards = templates.find(_.slug == AppTemplateId.unsafe("microsoft-rewards"))
+        val rewards       = templates.find(_.slug == AppTemplateId.unsafe("microsoft-rewards"))
+        val expectedHosts = Set(
+          "ms-sso.copilot.microsoft.com",
+          "www.bing.com",
+          "rewards.bing.com",
+          "th.bing.com",
+          "r.bing.com",
+          "c.bing.com",
+          "4.bing.com",
+          "platform.bing.com",
+          "www2.bing.com",
+          "tse4.mm.bing.net",
+        )
+        val expectedSharedHosts = Set(
+          "gateway.bingviz.microsoftapp.net",
+          "bingapiauth.sapphire.microsoftapp.net",
+          "bingclientmsa.sapphire.microsoftapp.net",
+          "bingapp.microsoft.com",
+        )
         assertTrue(rewards.map(_.name).contains("Microsoft Rewards")) &&
+        assertTrue(rewards.map(_.hosts.map(_.value).toSet).contains(expectedHosts)) &&
         assertTrue(
-          rewards.map(_.hosts.map(_.value).toSet).contains(Set("ms-sso.copilot.microsoft.com")),
-        ) &&
-        assertTrue(rewards.exists(_.sharedHosts.isEmpty))
+          rewards.map(_.sharedHosts.map(_.value).toSet).contains(expectedSharedHosts),
+        )
       }
     },
     test("youtube template keeps googlevideo but excludes the shared-pool youtubei host (#1636)") {
