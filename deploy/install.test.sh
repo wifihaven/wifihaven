@@ -284,6 +284,72 @@ else
   fail "update.sh does not refresh metrics overlay when enabled (#1328)"
 fi
 
+# ── 16. #3024: the auto-update interval is configurable per install. The
+#       operator's prod box polls every few minutes so merges land promptly;
+#       customer installs keep the daily default with no drop-in at all.
+DROPIN_FN="$(mktemp)"
+awk '/^# update_interval_dropin:/{f=1} f{print} f&&/^}/{exit}' "${SCRIPT}" > "${DROPIN_FN}"
+if [[ -s "${DROPIN_FN}" ]]; then
+  out_5m="$(bash -c "source '${DROPIN_FN}'; update_interval_dropin 5min" 2>&1)"; rc_5m=$?
+  out_1d="$(bash -c "source '${DROPIN_FN}'; update_interval_dropin 1d" 2>&1)"; rc_1d=$?
+  set +e
+  bash -c "source '${DROPIN_FN}'; update_interval_dropin 'bad; rm -rf /'" >/dev/null 2>&1; rc_bad=$?
+  set -e
+  if [[ ${rc_5m} -eq 0 ]] \
+     && grep -qx '\[Timer\]' <<<"${out_5m}" \
+     && grep -qx 'OnUnitActiveSec=' <<<"${out_5m}" \
+     && grep -qx 'OnUnitActiveSec=5min' <<<"${out_5m}" \
+     && [[ ${rc_1d} -eq 0 && -z "${out_1d}" ]] \
+     && [[ ${rc_bad} -ne 0 ]]; then
+    pass "update_interval_dropin: override for 5min, none for 1d, rejects junk (#3024)"
+  else
+    fail "update_interval_dropin wrong (5m rc=${rc_5m} out=${out_5m}; 1d rc=${rc_1d} out=${out_1d}; bad rc=${rc_bad})"
+  fi
+else
+  fail "install.sh has no update_interval_dropin() helper (#3024)"
+fi
+rm -f "${DROPIN_FN}"
+
+if grep -q 'WIFIHAVEN_UPDATE_INTERVAL' "${SCRIPT}" \
+   && grep -q 'wifihaven-update.timer.d' "${SCRIPT}"; then
+  pass "install.sh writes the timer interval drop-in from WIFIHAVEN_UPDATE_INTERVAL (#3024)"
+else
+  fail "install.sh does not wire WIFIHAVEN_UPDATE_INTERVAL into a timer drop-in (#3024)"
+fi
+
+# ── 17. #3024: the update service runs update.sh, so it honours compose.env
+#       overlays (metrics, operator-prod) instead of pulling the bare prod
+#       stack, and its WorkingDirectory is the install dir itself.
+UNIT="${SYSTEMD_DIR}/wifihaven-update.service"
+if grep -q '^ExecStart=.*update\.sh' "${UNIT}" \
+   && ! grep -q '^ExecStart=/usr/bin/docker' "${UNIT}" \
+   && grep -qx 'WorkingDirectory=/opt/wifihaven' "${UNIT}"; then
+  pass "wifihaven-update.service runs update.sh from the install dir (#3024)"
+else
+  fail "wifihaven-update.service does not run update.sh from /opt/wifihaven (#3024)"
+fi
+
+# ── 18. #3024: update.sh refreshes every in-repo compose overlay listed in
+#       compose.env (not just docker-compose.prod.yml), keeping a .bak.
+if grep -q 'refresh_compose_file' "${SCRIPTS_DIR}/update.sh"; then
+  pass "update.sh refreshes the compose overlays listed in compose.env (#3024)"
+else
+  fail "update.sh does not refresh compose overlays (#3024)"
+fi
+
+# ── 19. #3024: the operator-prod overlay gives prod its own compose project
+#       (the dev stack on the same box is project "wifihaven") and pins
+#       Postgres memory so Plex can't evict it from the page cache.
+OVERLAY="$(dirname "${SCRIPT}")/docker-compose.operator-prod.yml"
+if [[ -f "${OVERLAY}" ]] \
+   && grep -q '^name: wifihaven-prod' "${OVERLAY}" \
+   && grep -q 'shared_buffers' "${OVERLAY}" \
+   && grep -q 'shm_size' "${OVERLAY}"; then
+  pass "operator-prod overlay: own project name + Postgres memory pinning (#3024)"
+else
+  fail "operator-prod overlay missing or incomplete (#3024)"
+fi
+
 echo
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [[ ${FAIL} -eq 0 ]]
