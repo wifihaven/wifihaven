@@ -235,6 +235,8 @@ object AppTemplatesSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres
           "codecademy",
           // #3026: Bing app sign-in carve-out for profiles with the AI category on
           "microsoft-rewards",
+          // #3028: weekly app-catalog pass — Bing's own search + Rewards surface
+          "bing",
         )
         val slugs    = templates.map(_.slug.value).toSet
         assertTrue(slugs == expected) &&
@@ -580,6 +582,11 @@ object AppTemplatesSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres
       // pool, not to Copilot chat, so an Allowed carve of exactly this host restores sign-in
       // without opening chat. Pin the set: copilot.microsoft.com itself would carve chat, and
       // login.live.com / rewards.bing.com are not blocked and would only widen the carve.
+      // (#3028 tried folding the general Bing search surface into this same template and was
+      // caught by review: exemptFromDaily defaults true and an Allowed app's hosts carve into
+      // extraAllowed, so widening this host-set would have made Bing search unblockable and
+      // off-the-daily-cap the moment an operator set this narrow carve-out app to Allowed for
+      // its documented purpose. The general surface lives in the separate `bing` template.)
       for {
         templates <- AppTemplates.loadAll()
       } yield {
@@ -589,6 +596,41 @@ object AppTemplatesSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres
           rewards.map(_.hosts.map(_.value).toSet).contains(Set("ms-sso.copilot.microsoft.com")),
         ) &&
         assertTrue(rewards.exists(_.sharedHosts.isEmpty))
+      }
+    },
+    test(
+      "bing template is a separate usage bucket from the microsoft-rewards sign-in carve-out (#3028)",
+    ) {
+      // Kept apart from microsoft-rewards.yml on purpose — see that template's own comment.
+      // www.bing.com/th.bing.com/r.bing.com sit on Akamai's shared edge (akamaiedge.net); the
+      // rest sit on Bing's own ax-msedge.net pool. Both groups carry real bytes, neither is
+      // Google-GFE-class near-certain collision, so none get stripped.
+      for {
+        templates <- AppTemplates.loadAll()
+      } yield {
+        val bing                = templates.find(_.slug == AppTemplateId.unsafe("bing"))
+        val expectedHosts       = Set(
+          "www.bing.com",
+          "rewards.bing.com",
+          "th.bing.com",
+          "r.bing.com",
+          "c.bing.com",
+          "4.bing.com",
+          "platform.bing.com",
+          "www2.bing.com",
+          "tse4.mm.bing.net",
+        )
+        val expectedSharedHosts = Set(
+          "gateway.bingviz.microsoftapp.net",
+          "bingapiauth.sapphire.microsoftapp.net",
+          "bingclientmsa.sapphire.microsoftapp.net",
+          "bingapp.microsoft.com",
+        )
+        assertTrue(bing.map(_.name).contains("Bing")) &&
+        assertTrue(bing.map(_.hosts.map(_.value).toSet).contains(expectedHosts)) &&
+        assertTrue(bing.map(_.sharedHosts.map(_.value).toSet).contains(expectedSharedHosts)) &&
+        assertTrue(bing.exists(_.hosts.map(_.value).toSet.forall(h => !h.contains("copilot")))) &&
+        assertTrue(bing.exists(!_.hosts.map(_.value).toSet.contains("bat.bing.com")))
       }
     },
     test("youtube template keeps googlevideo but excludes the shared-pool youtubei host (#1636)") {
