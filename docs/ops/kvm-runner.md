@@ -234,10 +234,13 @@ sudo scripts/vm/lan-bridge-pool-bootstrap.sh
 >
 > The unit (`scripts/ci/wh-lan-bridge-pool.service`) is a `oneshot` that re-runs
 > the same bootstrap script — it does not duplicate the bridge logic. The
-> `kvm-runner@.service` instances `Wants=`/`After=` it, so a freshly-booted
+> `kvm-runner@.service` instances `Requires=`/`After=` it, so a freshly-booted
 > host provisions the full pool before any job reaches `wh_pick_lan_bridge`.
-> Verify after a reboot with `ip -br link show type bridge | grep wh-lan` —
-> expect `wh-lan0..wh-lan6`.
+> Because it is `Requires=` (not soft `Wants=`), a runner whose host cannot
+> provision the pool refuses to start rather than silently running jobs against
+> a collapsed pool — so install this unit on every runner host, or those
+> runners will not come up. Verify after a reboot with
+> `ip -br link show type bridge | grep wh-lan` — expect `wh-lan0..wh-lan6`.
 
 Resulting `/etc/qemu/bridge.conf` (on top of any pre-existing entries):
 

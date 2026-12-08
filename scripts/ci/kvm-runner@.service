@@ -20,9 +20,14 @@ Description=GitHub Actions runner (WifiHaven, KVM) — instance %i
 After=network-online.target docker.service wh-lan-bridge-pool.service
 Wants=network-online.target
 # The VM e2e LAN bridge pool is not reboot-persistent (ip-link bridges vanish
-# on reboot). Pull in + order after its provisioning unit so a job never picks
-# up on a freshly-booted host whose pool has collapsed to wh-lan0 (#3030).
-Wants=wh-lan-bridge-pool.service
+# on reboot). HARD-require + order after its provisioning unit: if the pool
+# cannot be provisioned at boot, this runner must NOT start and silently run
+# jobs against a collapsed pool — that is the #3030 failure. Requires= fails
+# the runner loudly on a failed/absent pool unit (no-dark-by-default) instead
+# of degrading to soft Wants=. The bootstrap is local + idempotent (no network),
+# so a transient failure that would wedge the runner is not a real risk; a
+# failure here means misconfiguration, which should stop the runner.
+Requires=wh-lan-bridge-pool.service
 
 [Service]
 Type=simple

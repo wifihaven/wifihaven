@@ -65,15 +65,17 @@ grep -qE '^[[:space:]]*WantedBy=multi-user\.target[[:space:]]*$' "${UNIT}" \
   && pass "WantedBy=multi-user.target (enabled at boot)" \
   || die "unit must be WantedBy=multi-user.target"
 
-# 6. The runners start AFTER the pool is provisioned, and pull it in, so a
-#    freshly-booted host never runs a job against a collapsed pool.
+# 6. The runners start AFTER the pool is provisioned, and HARD-require it, so a
+#    freshly-booted host never runs a job against a collapsed pool. Requires=
+#    (not soft Wants=) so a failed/absent pool unit fails the runner loudly
+#    rather than silently degrading to the #3030 symptom (no-dark-by-default).
 if [[ -f "${RUNNER_UNIT}" ]]; then
   grep -qE '^[[:space:]]*After=.*\bwh-lan-bridge-pool\.service\b' "${RUNNER_UNIT}" \
     && pass "kvm-runner@.service After= wh-lan-bridge-pool.service" \
     || die "kvm-runner@.service must order After= wh-lan-bridge-pool.service"
-  grep -qE '^[[:space:]]*Wants=.*\bwh-lan-bridge-pool\.service\b' "${RUNNER_UNIT}" \
-    && pass "kvm-runner@.service Wants= wh-lan-bridge-pool.service" \
-    || die "kvm-runner@.service must Wants= wh-lan-bridge-pool.service"
+  grep -qE '^[[:space:]]*Requires=.*\bwh-lan-bridge-pool\.service\b' "${RUNNER_UNIT}" \
+    && pass "kvm-runner@.service Requires= wh-lan-bridge-pool.service (fail-loud)" \
+    || die "kvm-runner@.service must Requires= wh-lan-bridge-pool.service (hard dep; no-dark-by-default)"
 else
   die "kvm-runner@.service missing (${RUNNER_UNIT})"
 fi

@@ -31,9 +31,10 @@
 [Unit]
 Description=WifiHaven VM e2e — provision wh-lan* LAN bridge pool
 # iproute2 is available early; the pool only needs the kernel + /etc/qemu.
-# Ordered before the runners so a freshly-booted host has the full pool
-# before any job reaches wh_pick_lan_bridge.
-Before=kvm-runner@.service
+# Ordering against the runners is enforced on the runner side
+# (kvm-runner@.service: After=/Requires=wh-lan-bridge-pool.service), which
+# applies per instance. A Before= on the bare template name here would have no
+# effect on the kvm-runner@N instances, so it is deliberately omitted.
 After=local-fs.target
 
 [Service]
