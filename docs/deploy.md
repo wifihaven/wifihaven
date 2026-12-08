@@ -67,8 +67,9 @@ The image is never built on the prod host. All builds happen in CI.
 
 ### 1.3 Auto-update: systemd timer (on by default, daily)
 
-**Chosen approach**: systemd timer that runs `docker compose pull && docker compose
-up -d` on the host.
+**Chosen approach**: systemd timer that runs `update.sh` on the host, which
+refreshes the compose file(s) from `main` and then runs `docker compose pull &&
+docker compose up -d`.
 
 **Why not Watchtower**: Watchtower runs as a privileged container with access to
 the Docker socket, which is a significant attack surface expansion. The systemd
@@ -89,9 +90,8 @@ is idempotent — re-running `install.sh` is safe.
 # wifihaven-update.service
 [Service]
 Type=oneshot
-WorkingDirectory=/opt/wifihaven/deploy
-ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --env-file .env pull
-ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --env-file .env up -d
+WorkingDirectory=/opt/wifihaven
+ExecStart=/usr/bin/env bash ./update.sh
 ```
 
 ```ini
@@ -105,21 +105,32 @@ Unit=wifihaven-update.service
 WantedBy=timers.target
 ```
 
+The service runs `update.sh` (#3024) rather than bare `docker compose`
+commands, so it uses the same compose files as the helper scripts: it sources
+`compose.env` (metrics overlay, operator-prod overlay) and refreshes every
+in-repo compose file listed there from `main` before pulling. Installs whose
+unit predates #3024 keep the old bare-compose unit until `install.sh` is re-run.
+
 This polls ghcr.io once a day (with a 5-min post-boot run so a freshly
 rebooted host catches up quickly). `docker compose pull` is a no-op when
 `latest` already matches the local digest, so it's cheap.
 
-> **Cadence note (#1414).** The **OpenWRT router agent** auto-update is now
-> **hourly** (§2.3) because the router is the enforcement plane and a shipped
-> enforcement fix shouldn't sit undeployed for most of a day. The **API
-> timer here stays daily**: it only matters for self-hosted installs, and the
-> cloud staging/prod APIs don't use it at all — they roll forward via Render
-> image push on merge, not this `OnUnitActiveSec=1d` poll. There's no
-> enforcement-latency reason to make the self-hosted API poll hourly, so it's
-> left daily.
+**Per-install interval** (#3024): set `WIFIHAVEN_UPDATE_INTERVAL` (a systemd
+timespan such as `5min`, `1h`, `1d`) when running `install.sh`. Anything other
+than the `1d` default writes
+`/etc/systemd/system/wifihaven-update.timer.d/interval.conf` overriding
+`OnUnitActiveSec`; re-running with the default removes it.
+
+> **Cadence note (#1414, #3024).** The **OpenWRT router agent** auto-update is
+> **hourly** (§2.3) because the router is the enforcement plane. **Customer
+> self-hosted APIs stay daily**: there's no enforcement-latency reason to poll
+> more often. Staging rolls forward via Render image push on merge. **Hosted
+> prod** on the operator's home server (#3024,
+> [`deploy/operator-prod/README.md`](../deploy/operator-prod/README.md)) uses
+> `5min`, so a merge that passes staging reaches prod within minutes.
 
 To pull a new
-image **on demand** rather than wait for the daily tick, run
+image **on demand** rather than wait for the next tick, run
 `systemctl start wifihaven-update.service` (or the `wifihaven-update-now`
 operator skill).
 

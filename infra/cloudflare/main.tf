@@ -148,8 +148,10 @@ resource "cloudflare_pages_domain" "app_staging" {
 
 # ── DNS: API CNAMEs ─────────────────────────────────────────────────────────
 # The Render targets are DNS-only (grey cloud): Render terminates TLS. The home
-# tunnel target (#3024) is necessarily proxied; behind it the API sees the
-# client IP in X-Forwarded-For, which clientIp() in Routes.scala reads.
+# tunnel target (#3024) is necessarily proxied. clientIp() in Routes.scala
+# reads X-Real-IP first, and Cloudflare passes a caller-supplied one through,
+# so tunnel.tf's cloudflare_ruleset.api_client_ip overwrites it with the real
+# visitor IP at the edge.
 
 resource "cloudflare_record" "spf" {
   zone_id = var.zone_id

@@ -53,7 +53,8 @@ classify() {
       continue
     fi
     case "${p}" in
-      render.yaml | infra/cloudflare/* | wrangler*.toml | */wrangler*.toml | docker/entrypoint.sh | .github/workflows/master-*.yml)
+      render.yaml | infra/cloudflare/* | wrangler*.toml | */wrangler*.toml | docker/entrypoint.sh | .github/workflows/master-*.yml \
+        | deploy/docker-compose.prod.yml | deploy/docker-compose.operator-prod.yml | deploy/scripts/update.sh)
         echo "prod-config: ${p}" ;;
       scripts/pr-merge-gate.sh | .claude/commands/pr-review.md | docs/pr-review-checklist.md | .github/scripts/check-merge-rule-single-source.sh)
         echo "merge-policy: ${p}" ;;

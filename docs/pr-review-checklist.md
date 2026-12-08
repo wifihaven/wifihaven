@@ -496,7 +496,7 @@ cannot be classified, so it also waits for the operator.
 | Class | Changed paths |
 |---|---|
 | Schema migration | `api/resources/db/migration/**`, or any `V<n>__*.sql` |
-| Prod deploy config | `render.yaml`; `infra/cloudflare/**` (DNS, Pages, Workers routes); `**/wrangler*.toml`; `docker/entrypoint.sh` (env and secrets into app config); `.github/workflows/master-*.yml` (the prod CD pipelines and their secrets) |
+| Prod deploy config | `render.yaml`; `infra/cloudflare/**` (DNS, Pages, Workers routes); `**/wrangler*.toml`; `docker/entrypoint.sh` (env and secrets into app config); `.github/workflows/master-*.yml` (the prod CD pipelines and their secrets); `deploy/docker-compose.prod.yml`, `deploy/docker-compose.operator-prod.yml` and `deploy/scripts/update.sh` (the home-server prod box pulls them from `main` every 5 minutes with no staging gate, #3024) |
 | Merge-policy machinery | `scripts/pr-merge-gate.sh`, `.claude/commands/pr-review.md`, this file, `.github/scripts/check-merge-rule-single-source.sh`, so a PR cannot loosen the gate it then merges through |
 
 Router agent changes are **eligible**, even though a merge cuts a release the

@@ -48,8 +48,9 @@ services:
       - checkpoint_completion_target=0.9
       - -c
       - random_page_cost=1.1
-    # shared_buffers needs /dev/shm room beyond Docker's 64 MB default for
-    # parallel-query dynamic shared memory.
+    # shared_buffers itself is anonymous mmap, not /dev/shm, but parallel
+    # query's dynamic shared memory lives in /dev/shm, and Docker's 64 MB
+    # default is too small for 16MB work_mem across parallel workers.
     shm_size: 1g
     # Soft reservation: under memory pressure the kernel reclaims from other
     # containers first. The hard cap stops a runaway query from taking the box.

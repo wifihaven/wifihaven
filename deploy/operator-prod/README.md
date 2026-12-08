@@ -15,7 +15,15 @@ SSH route still works when Docker or the stack is down.
 
 Staging stays on Render (CD's gates run there). `:latest` is only promoted after
 staging passes (`retag-latest` in `master-api-ui.yml`), so this box only ever
-pulls a gated image.
+pulls a gated *image*. The compose files and `update.sh` are different:
+`update.sh` fetches them from `main` on every run, with no staging gate, so
+they are classed as prod deploy config and the operator merges changes to
+them (`scripts/pr-merge-gate.sh`).
+
+Behind the tunnel the API's per-IP rate limits key on `X-Real-IP`, which a
+Cloudflare transform rule (`cloudflare_ruleset.api_client_ip`) sets to the
+real visitor IP. Check it applied (`curl -H 'X-Real-IP: 1.2.3.4'` must not
+change the rate-limit key) before pointing real routers at `api-home`.
 
 ## One-time server setup
 
