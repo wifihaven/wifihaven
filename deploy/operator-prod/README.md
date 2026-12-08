@@ -17,13 +17,8 @@ Staging stays on Render (CD's gates run there). `:latest` is only promoted after
 staging passes (`retag-latest` in `master-api-ui.yml`), so this box only ever
 pulls a gated *image*. The compose files and `update.sh` are different:
 `update.sh` fetches them from `main` on every run, with no staging gate, so
-they are classed as prod deploy config and the operator merges changes to
-them (`scripts/pr-merge-gate.sh`).
-
-Behind the tunnel the API's per-IP rate limits key on `X-Real-IP`, which a
-Cloudflare transform rule (`cloudflare_ruleset.api_client_ip`) sets to the
-real visitor IP. Check it applied (`curl -H 'X-Real-IP: 1.2.3.4'` must not
-change the rate-limit key) before pointing real routers at `api-home`.
+they are in the prod deploy config class of the
+[merge rule](../../docs/pr-review-checklist.md#monitor-to-merged).
 
 ## One-time server setup
 
@@ -105,13 +100,82 @@ from the dev stack (compose project `wifihaven`).
    `ssh <user>@ssh.wifihaven.net` opens an Access login first; only the emails
    in `ssh_access_emails` get through.
 
-## Soak, then cut over
+## Capacity test (before cutover)
 
-1. Point a test router at `https://api-home.wifihaven.net` and run it for a
-   few days alongside normal Plex use. Check ws push/apply, `/api/version`,
-   metrics and logs in Grafana, and compare `/api/router/*` latency with
-   Render. If it's clearly worse, try a second SSD for Postgres or a cap on
-   Plex transcoding before going further (#3024 Sizing).
+The open question from #3024's Sizing is disk I/O: the Crucial P3 is QLC, it was
+fully stalled ~30% of the time during one Plex transcode, and prod Postgres
+writes continuously. CPU, RAM and disk space are not in doubt. Run all of this
+with the home stack on `api-home`, `WIFIHAVEN_ENV=production-home` in `.env`
+(so its logs and metrics don't mix with real prod), and a test router pointed
+at `https://api-home.wifihaven.net`.
+
+**1. Baseline (30 min, Plex idle).** Record the numbers below once with nothing
+transcoding, so the soak has something to compare against.
+
+**2. Synthetic write stress, with and without a transcode.** This is the
+worst case: sustained small fsync'd writes, the shape of ingest. In a scratch
+database inside the prod Postgres container (never the restored `wifihaven`
+DB):
+
+```sh
+C="docker compose -f docker-compose.prod.yml -f docker-compose.operator-prod.yml --env-file .env exec -T postgres"
+$C createdb -U wifihaven bench
+$C pgbench -U wifihaven -i -s 50 bench
+$C pgbench -U wifihaven -c 4 -j 2 -T 600 -P 60 bench   # once Plex idle, once mid-transcode
+$C dropdb -U wifihaven bench
+```
+
+Compare TPS and latency average/stddev between the two runs. A large drop
+mid-transcode means Plex and Postgres are fighting over the drive.
+
+**3. Soak (≥3 days, normal Plex use, including at least one evening with an
+active transcode).** Sample every minute into a file:
+
+```sh
+while sleep 60; do
+  printf '%s %s %s\n' "$(date -Is)" \
+    "$(grep full /proc/pressure/io)" \
+    "$(free -m | awk '/Swap/{print "swap_used_mb="$3}')"
+done >> ~/wifihaven-soak.log
+```
+
+plus `iostat -x 60` (sysstat) for the NVMe's `w_await` and `%util`, and
+`docker stats --no-stream` now and then for Postgres/API memory against their
+limits. For API latency, scrape the home API's `/metrics` (with
+`WIFIHAVEN_METRICS_SCRAPE_TOKEN`) from the box's Prometheus or Alloy and
+compare `histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket{route=~"/api/router/.*"}[5m])))`
+with the same query for `env="production"` (Render) in Grafana.
+
+**Pass, if all hold over the soak:**
+
+- p95 latency on `/api/router/*` routes within 1.5x of Render prod's, and no
+  route's p99 above 2s.
+- `full avg60` in `/proc/pressure/io` under 10% outside transcodes and under
+  25% during them.
+- No API health-check failures, no DB pool timeouts in the logs, no OOM kills.
+- Mid-transcode pgbench TPS at least half of the idle run.
+
+**If it fails,** try the fixes from #3024 in order (cap Plex transcoding, then
+a second SSD for the Postgres volume) and repeat steps 2 and 3. If the gap
+doesn't close, stay on Render.
+
+**Also check during the soak:** ws push/apply from the test router, a Stripe
+test webhook, `/api/version`, and that the per-IP login limit (10 attempts per
+15 min, `api/src/HttpRoutes.scala`) still trips when every attempt sends a
+different fake `X-Real-IP` and `X-Forwarded-For`, which proves the rate-limit
+key is the real visitor IP behind Cloudflare:
+
+```sh
+for i in $(seq 1 12); do
+  curl -s -o /dev/null -w '%{http_code}\n' https://api-home.wifihaven.net/api/auth/login \
+    -H "X-Real-IP: 10.0.0.$i" -H "X-Forwarded-For: 10.0.1.$i" \
+    -H 'Content-Type: application/json' -d '{"username":"nobody","password":"x"}'
+done   # expect 429 by the 11th attempt
+```
+
+## Cut over
+
+1. Only after the capacity test passes. Set `WIFIHAVEN_ENV=production` in `.env`.
 2. In the window: stop the Render API, take a final `pg_dump`, restore it here
    (stop the API first, drop and recreate the DB, restore, start).
 3. Set `api_prod_origin = "tunnel"` in `infra/cloudflare/terraform.tfvars` and

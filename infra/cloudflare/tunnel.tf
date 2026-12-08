@@ -98,44 +98,6 @@ resource "cloudflare_record" "ssh" {
   comment = "Cloudflare Tunnel wifihaven-home — SSH behind Access (#3024)"
 }
 
-# ── Client IP for the API's rate limits ─────────────────────────────────────
-# clientIp() in api/src/routes/Routes.scala keys every per-IP rate limit (login,
-# password reset, beta and access requests, /blocked) on X-Real-IP first. That
-# is safe behind the documented nginx, which overwrites it, but Cloudflare and
-# cloudflared pass a caller-supplied X-Real-IP straight through, so behind the
-# tunnel anyone could pick a fresh "IP" per request and never hit a limit.
-# Overwrite it at the edge with the real visitor IP for the tunnel's API
-# hostnames. (No effect on api.wifihaven.net while it is DNS-only to Render:
-# unproxied traffic never runs zone rules.)
-#
-# This is the zone's single entrypoint ruleset for the
-# http_request_late_transform phase. If one was ever created in the dash, import
-# it first (`terraform import cloudflare_ruleset.api_client_ip zone/<zone_id>/<ruleset_id>`)
-# rather than letting the apply fail on a duplicate. The CI token needs
-# `Zone / Transform Rules / Edit`.
-resource "cloudflare_ruleset" "api_client_ip" {
-  zone_id     = var.zone_id
-  name        = "Request header transforms"
-  description = "Set X-Real-IP from the visitor IP for the tunnelled API (#3024)"
-  kind        = "zone"
-  phase       = "http_request_late_transform"
-
-  rules {
-    description = "API via tunnel: X-Real-IP = visitor IP (#3024)"
-    expression  = "(http.host in {\"api.wifihaven.net\" \"api-home.wifihaven.net\"})"
-    action      = "rewrite"
-    enabled     = true
-
-    action_parameters {
-      headers {
-        name       = "X-Real-IP"
-        operation  = "set"
-        expression = "ip.src"
-      }
-    }
-  }
-}
-
 # ── Access: only the operator reaches SSH ───────────────────────────────────
 # Without this app, anyone could open a TCP stream to sshd through the tunnel.
 # With it, cloudflared on the client must first complete an Access login as one
