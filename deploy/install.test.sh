@@ -374,6 +374,28 @@ else
   fail "operator-prod overlay missing or incomplete (#3024)"
 fi
 
+# ── 20. #3024: Alloy runs in the operator-prod stack (the Render alloy worker
+#       can't reach the home box), and its required settings fail compose
+#       interpolation loudly instead of starting a scraper that ships nothing.
+if grep -q '^  alloy:' "${OVERLAY}" \
+   && grep -q 'GRAFANA_CLOUD_PROM_URL:?' "${OVERLAY}" \
+   && grep -q 'WIFIHAVEN_METRICS_ENV_LABEL:?' "${OVERLAY}" \
+   && grep -q 'prometheus.remote_write' "${OVERLAY}"; then
+  pass "operator-prod overlay runs Alloy with required settings (#3024)"
+else
+  fail "operator-prod overlay has no Alloy service with required settings (#3024)"
+fi
+
+# ── 21. #3024: nightly off-box backup + restore check ship with the overlay.
+BK="$(dirname "${SCRIPT}")/operator-prod/backup.sh"
+if [[ -x "${BK}" ]] && bash -n "${BK}" \
+   && grep -q 'pg_dump' "${BK}" && grep -q 'pg_restore' "${BK}" \
+   && [[ -f "$(dirname "${SCRIPT}")/operator-prod/wifihaven-backup.timer" ]]; then
+  pass "operator-prod backup script + timer present (#3024)"
+else
+  fail "operator-prod backup script/timer missing (#3024)"
+fi
+
 echo
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [[ ${FAIL} -eq 0 ]]
