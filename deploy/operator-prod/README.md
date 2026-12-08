@@ -106,7 +106,7 @@ The open question from #3024's Sizing is disk I/O: the Crucial P3 is QLC, it was
 fully stalled ~30% of the time during one Plex transcode, and prod Postgres
 writes continuously. CPU, RAM and disk space are not in doubt. Run all of this
 with the home stack on `api-home`, `WIFIHAVEN_ENV=production-home` in `.env`
-(so its logs and metrics don't mix with real prod), and a test router pointed
+(so its Loki logs don't mix with real prod; `WIFIHAVEN_ENV` labels logs only), and a test router pointed
 at `https://api-home.wifihaven.net`.
 
 **1. Baseline (30 min, Plex idle).** Record the numbers below once with nothing
@@ -141,10 +141,12 @@ done >> ~/wifihaven-soak.log
 
 plus `iostat -x 60` (sysstat) for the NVMe's `w_await` and `%util`, and
 `docker stats --no-stream` now and then for Postgres/API memory against their
-limits. For API latency, scrape the home API's `/metrics` (with
-`WIFIHAVEN_METRICS_SCRAPE_TOKEN`) from the box's Prometheus or Alloy and
-compare `histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket{route=~"/api/router/.*"}[5m])))`
-with the same query for `env="production"` (Render) in Grafana.
+limits. For API latency, scrape the home API's `/metrics` (bearer
+`WIFIHAVEN_METRICS_SCRAPE_TOKEN`) from the box's Prometheus or Alloy, with an
+`env="home"` target label (metric `env` labels come from the scraper, as in
+`deploy/alloy/config.alloy`), and compare
+`histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket{env="home", route=~"/api/router/.*"}[5m])))`
+with the same query for `env="prod"` (Render) in Grafana.
 
 **Pass, if all hold over the soak:**
 
@@ -160,18 +162,26 @@ a second SSD for the Postgres volume) and repeat steps 2 and 3. If the gap
 doesn't close, stay on Render.
 
 **Also check during the soak:** ws push/apply from the test router, a Stripe
-test webhook, `/api/version`, and that the per-IP login limit (10 attempts per
-15 min, `api/src/HttpRoutes.scala`) still trips when every attempt sends a
-different fake `X-Real-IP` and `X-Forwarded-For`, which proves the rate-limit
-key is the real visitor IP behind Cloudflare:
+test webhook, `/api/version`, and that the per-IP rate-limit key really is the
+visitor IP behind Cloudflare. The login limit is 10 attempts per 15 min
+(`api/src/HttpRoutes.scala`), and it locks out that IP's logins for the
+window, so run this from a network you won't need to log in from (e.g. a
+phone hotspot):
 
 ```sh
 for i in $(seq 1 12); do
   curl -s -o /dev/null -w '%{http_code}\n' https://api-home.wifihaven.net/api/auth/login \
     -H "X-Real-IP: 10.0.0.$i" -H "X-Forwarded-For: 10.0.1.$i" \
     -H 'Content-Type: application/json' -d '{"username":"nobody","password":"x"}'
-done   # expect 429 by the 11th attempt
+done   # expect 401s, then 429 by the 11th attempt
 ```
+
+Then, **immediately, from a different network** (home Wi-Fi), send the same
+request once and expect **401, not 429**. Both results are needed: the 429
+shows spoofed headers don't mint new keys, and the 401 shows the key isn't
+one shared value for everyone (which happens if `clientIp()` falls back to the
+socket address, the same for every caller behind cloudflared). A shared key
+would turn every per-IP limit into a global one.
 
 ## Cut over
 

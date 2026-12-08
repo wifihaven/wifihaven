@@ -152,7 +152,8 @@ resource "cloudflare_pages_domain" "app_staging" {
 # Routes.scala (the per-IP rate-limit key) finds no X-Real-IP, because Cloudflare
 # strips that header before the origin, and falls back to the rightmost
 # X-Forwarded-For hop, which Cloudflare's proxy sets to the visitor IP
-# (developers.cloudflare.com/rules/transform/request-header-modification/).
+# (developers.cloudflare.com/fundamentals/reference/http-headers/). Whether
+# cloudflared appends a hop of its own is unverified.
 # Confirm on api-home during the soak (deploy/operator-prod/README.md).
 
 resource "cloudflare_record" "spf" {
