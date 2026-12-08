@@ -9,6 +9,10 @@ Prod (`api.wifihaven.net`) moves off Render onto the operator's server
 | `env.example` | this dir | The prod `.env`, mirroring `wifihaven-api-prod` in `render.yaml`. |
 | `wifihaven-update.timer` + drop-in | `deploy/systemd/` | Pulls `:latest` every 5 min on this box (`WIFIHAVEN_UPDATE_INTERVAL`); customer installs stay daily. |
 | Tunnel, DNS, SSH Access app | `infra/cloudflare/tunnel.tf` | `api` / `api-home` / `ssh` hostnames into the box with no inbound ports. Applied by CI on merge. |
+| Alloy | `docker-compose.operator-prod.yml` | Ships the API's metrics (and the backup metrics) to Grafana Cloud with `env=$WIFIHAVEN_METRICS_ENV_LABEL`. |
+| `backup.sh` + `wifihaven-backup.timer` | this dir | Nightly `pg_dump` to the R2 bucket in `infra/cloudflare/backups.tf`; restore check on Sundays. Alert W21 if it goes stale. |
+| External uptime check | `infra/grafana/synthetic-monitoring.tf` | Grafana probes hit `api.wifihaven.net/api/health` from outside the box; alert C8 pages. |
+| CD prod job | `master-api-ui.yml` `deploy-prod` | Follows `api_prod_origin`, then waits for `/api/version` to serve the merged sha. |
 
 cloudflared runs on the **host** under systemd, not in the compose stack, so the
 SSH route still works when Docker or the stack is down.
@@ -100,6 +104,30 @@ from the dev stack (compose project `wifihaven`).
    `ssh <user>@ssh.wifihaven.net` opens an Access login first; only the emails
    in `ssh_access_emails` get through.
 
+7. **Metrics.** Fill the `GRAFANA_CLOUD_PROM_*` keys in `.env` (same values as
+   the Render `wifihaven-alloy` worker) and leave
+   `WIFIHAVEN_METRICS_ENV_LABEL=home`. `./start.sh` then runs Alloy too; compose
+   refuses to start if a required key is empty.
+
+8. **Backups.** Create an R2 API token in the Cloudflare dash (R2 → Manage API
+   tokens → Object Read & Write, scoped to `wifihaven-prod-backups` only) and
+   put its access key id and secret in `.env` with
+   `WIFIHAVEN_BACKUP_R2_ENDPOINT` (`terraform output -raw r2_s3_endpoint`).
+
+   ```sh
+   curl -fsSL $RAW/deploy/operator-prod/backup.sh -o backup.sh && chmod +x backup.sh
+   mkdir -p backup-metrics
+   ./backup.sh --restore-check        # first run by hand, with the restore check
+   for u in wifihaven-backup.service wifihaven-backup.timer; do
+     sudo curl -fsSL $RAW/deploy/operator-prod/$u -o /etc/systemd/system/$u
+   done
+   sudo systemctl daemon-reload && sudo systemctl enable --now wifihaven-backup.timer
+   ```
+
+   To restore from R2 by hand: download a dump with `rclone` (same settings as
+   `backup.sh`), then `pg_restore -U wifihaven -d wifihaven --clean --if-exists
+   --no-owner --no-acl < dump` into the stack's Postgres with the API stopped.
+
 ## Capacity test (before cutover)
 
 The open question from #3024's Sizing is disk I/O: the Crucial P3 is QLC, it was
@@ -141,10 +169,8 @@ done >> ~/wifihaven-soak.log
 
 plus `iostat -x 60` (sysstat) for the NVMe's `w_await` and `%util`, and
 `docker stats --no-stream` now and then for Postgres/API memory against their
-limits. For API latency, scrape the home API's `/metrics` (bearer
-`WIFIHAVEN_METRICS_SCRAPE_TOKEN`) from the box's Prometheus or Alloy, with an
-`env="home"` target label (metric `env` labels come from the scraper, as in
-`deploy/alloy/config.alloy`), and compare
+limits. For API latency, Alloy (setup step 7) already ships the home API's
+metrics with `env="home"`; compare
 `histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket{env="home", route=~"/api/router/.*"}[5m])))`
 with the same query for `env="prod"` (Render) in Grafana.
 
@@ -183,21 +209,40 @@ one shared value for everyone (which happens if `clientIp()` falls back to the
 socket address, the same for every caller behind cloudflared). A shared key
 would turn every per-IP limit into a global one.
 
+## Before cutover: every gate must be green
+
+Don't pick a window until all of these hold. Each is in this repo; the column
+says how to confirm it.
+
+| Gate | Confirm |
+|---|---|
+| Capacity test passed | The pass criteria above, over the full soak. |
+| Backups land in R2 | `rclone lsf r2:wifihaven-prod-backups/daily/` shows a dump from last night; the "Prod backup age" panel shows it once `env` is `prod`. |
+| A restore has been tested | `./backup.sh --restore-check` succeeded on this box (log line `restore check ok`). |
+| Alloy ships metrics | `http_requests_total{env="home"}` has data in Grafana. |
+| External uptime check is live | Grafana → Synthetics shows `wifihaven-prod-api-health` passing (still against Render), and alert C8 exists and is OK. |
+| CD confirms the served sha | The last `Master API/UI CD` run's `Deploy production` job ended with "Production is serving the just-deployed build". |
+| Router + webhooks through the tunnel | ws push/apply from the test router on `api-home`, a Stripe test webhook, and the client-IP check above. |
+
 ## Cut over
 
-1. Only after the capacity test passes. Set `WIFIHAVEN_ENV=production` in `.env`.
+1. Set `WIFIHAVEN_ENV=production` and `WIFIHAVEN_METRICS_ENV_LABEL=prod` in
+   `.env`.
 2. In the window: stop the Render API, take a final `pg_dump`, restore it here
    (stop the API first, drop and recreate the DB, restore, start).
 3. Set `api_prod_origin = "tunnel"` in `infra/cloudflare/terraform.tfvars` and
-   merge. CI's apply repoints `api.wifihaven.net` at the tunnel (proxied).
-4. Keep the Render DB for a week as a fallback. Rollback is setting
+   merge. CI's apply repoints `api.wifihaven.net` at the tunnel (proxied), and
+   from the next merge on CD's `Deploy production` job skips the Render hook and
+   waits for this box to pick up `:latest`.
+4. Run `./backup.sh` once by hand and watch the C8 probe and dashboards.
+5. Keep the Render DB for a week as a fallback. Rollback is setting
    `api_prod_origin = "render"` and restarting the Render service; writes made
    since cutover stay in the home DB unless you dump them back.
 
-## Not covered here yet
+## After the fallback week
 
-Tracked on #3024: nightly off-box `pg_dump` + a tested restore; Alloy on the
-box (drop the `wifihaven-alloy` worker); CD's prod job polling `/api/version`
-for the served sha instead of firing the Render deploy hook; an external
-Grafana uptime alert on `/api/health`; removing the prod service, DB and Alloy
-worker from `render.yaml` after the fallback week.
+- Remove `wifihaven-api-prod` and `wifihaven-pg-prod` from `render.yaml`.
+- Trim the Render `wifihaven-alloy` worker to staging only (drop the
+  `api_prod` scrape from `deploy/alloy/config.alloy`); it is still the only
+  scraper that can reach staging's private address.
+- Retire alerts C1 and C3, which watch Render's managed Postgres.

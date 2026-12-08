@@ -40,6 +40,12 @@ Declarative config for everything Cloudflare-side (#613):
   `Account / Access: Apps and Policies / Edit`, and Zero Trust must be set up
   on the account once (team name + the free plan) in the dash.
 
+- **Prod backup bucket** (#3024, `backups.tf`): R2 bucket
+  `wifihaven-prod-backups` for the home server's nightly dumps
+  (`deploy/operator-prod/backup.sh`). The upload token is created by hand in
+  the dash, scoped to that bucket. The CI token needs
+  `Account / Workers R2 Storage / Edit`.
+
 **Not managed here**: the zone itself (added once via the dash; NS flip at the
 registrar is a one-shot manual step), and the GitHub repo secrets.
 
@@ -85,6 +91,7 @@ edit the HCL, open a PR, and the apply happens on merge.
    - `Zone / DNS / Edit` (scoped to the wifihaven.net zone)
    - `Account / Cloudflare Tunnel / Edit` and
      `Account / Access: Apps and Policies / Edit` (#3024, `tunnel.tf`)
+   - `Account / Workers R2 Storage / Edit` (#3024, `backups.tf`)
 4. Terraform ≥ 1.6 installed (`brew install terraform`).
 
 ## Required secrets / token scope
@@ -94,7 +101,7 @@ The CI apply needs two repo secrets:
 | Secret | Purpose | Notes |
 |--------|---------|-------|
 | `TF_API_TOKEN` | HCP Terraform state-backend auth | User/team token from app.terraform.io → Account settings → Tokens. |
-| `CLOUDFLARE_DNS_API_TOKEN` (preferred) or `CLOUDFLARE_API_TOKEN` | Cloudflare provider auth | Needs **both** `Account / Cloudflare Pages / Edit` **and** `Zone / DNS / Edit` on wifihaven.net, plus `Account / Cloudflare Tunnel / Edit` and `Account / Access: Apps and Policies / Edit` (#3024). |
+| `CLOUDFLARE_DNS_API_TOKEN` (preferred) or `CLOUDFLARE_API_TOKEN` | Cloudflare provider auth | Needs **both** `Account / Cloudflare Pages / Edit` **and** `Zone / DNS / Edit` on wifihaven.net, plus `Account / Cloudflare Tunnel / Edit` and `Account / Access: Apps and Policies / Edit` and `Account / Workers R2 Storage / Edit` (#3024). |
 
 > ⚠️ **Token-scope caveat.** The existing `CLOUDFLARE_API_TOKEN` secret was
 > created for the Pages `wrangler` deploys (`master-api-ui.yml`) and may carry
