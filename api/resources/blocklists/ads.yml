@@ -1146,8 +1146,15 @@ hosts:
   # AI-native mobile-app ad exchange/SDK that grew out of Domob's mobile ad
   # network, Singapore-based under BlueFocus Communication Group — another
   # instance of the recurring ads-wearing-a-`.ai`-TLD trap (axon.ai/
-  # vdo.ai/mediayo.ai class). Observed host adx-track.bluexad.ai resolves to
-  # a dedicated Aceville Pte. Ltd address (43.166.159.29), not a shared pool.
+  # vdo.ai/mediayo.ai class). Observed host adx-track.bluexad.ai resolves
+  # (direct A record, no CNAME) to 43.166.159.29, a non-portable allocation
+  # to Aceville Pte. Ltd — Tencent Cloud's Singapore contracting entity for
+  # its international cloud services (AS132203, abuse contact
+  # qcloud_net_duty@tencent.com). Same "dedicated Tencent Cloud compute
+  # address" class the adxflyer.com/nexverse.ai precedent above already
+  # treats as clean, not the "Tencent Cloud CDN-fronted" skip class
+  # (admbucket.com, same precedent) — there is no CNAME onto any Tencent
+  # CDN product here, just a direct address in Tencent's cloud IP space.
   # Both absent from ads-extended at the apex.
   - bluexad.ai
   - gssprt.jp

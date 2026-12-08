@@ -65,17 +65,25 @@ Re-queried `/api/logs` for each apex on the watchlist (`bttrack.com`,
   `mediayo.ai`/`trygravity.ai`/`koah.ai` class) — correctly filed in
   `ads.yml`, not `ai.yml`, despite the `.ai` TLD and despite surfacing via
   the `ai`-category keyword sweep. Observed host `adx-track.bluexad.ai`
-  resolves to a dedicated Aceville Pte. Ltd address (43.166.159.29,
-  Singapore) — not a shared pool.
+  resolves (direct A record, no CNAME) to `43.166.159.29`, a non-portable
+  allocation to Aceville Pte. Ltd — Tencent Cloud's Singapore contracting
+  entity for its international cloud services (AS132203, abuse contact
+  `qcloud_net_duty@tencent.com`). This is the same "dedicated Tencent Cloud
+  compute address" class the `adxflyer.com`/`nexverse.ai` precedent
+  (`ads.yml`) already treats as clean, not the "Tencent Cloud CDN-fronted"
+  skip class (`admbucket.com`, same precedent) — no CNAME onto any Tencent
+  CDN product, just a direct address in Tencent's cloud IP space.
 - **adult.yml: `myfreecams.com`** — a major, well-known adult webcam site,
   not previously curated. 30-day traffic surfaced it only via the `/api/logs`
   "cam" keyword check (absent from the `recent-apexes` top-500-by-bytes pull
   on every device, consistent with the #2823 byte-floor blind spot). Only
-  observed host is the bare apex (`myfreecams.com.edge.your.org`,
-  163.237.254.73/.146) — a dedicated Redwood Network Design address, not a
-  shared CDN pool (no Cloudflare/CloudFront/Akamai/Fastly/GFE match),
-  clearing the #2823 rule. The unobserved `cdn.` sibling does not resolve at
-  all (NXDOMAIN) — no residual risk to note.
+  observed host is `www.myfreecams.com`, which CNAMEs to
+  `myfreecams.com.edge.your.org` → `163.237.254.73`; the bare apex resolves
+  separately (no CNAME) to `163.237.254.146`. Both addresses are a dedicated
+  Redwood Network Design block, not a shared CDN pool (no Cloudflare/
+  CloudFront/Akamai/Fastly/GFE match), clearing the #2823 rule. The
+  unobserved `cdn.` sibling does not resolve at all (NXDOMAIN) — no residual
+  risk to note.
 
 ## Held out — already investigated in a prior pass, re-confirmed only
 

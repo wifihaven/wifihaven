@@ -340,7 +340,7 @@ that edit in the same PR.** If a step above is now wrong, fix the step too.
   was added (#2911) with an explicit note that `cdn.bttrack.com`/
   `video.bttrack.com` were unobserved Akamai-fronted siblings and "if
   either shows up in traffic, remove this entry and pin its absence."
-  Four passes later (#2918, #2952, #2957, #3000, #3012, #3017 all left it
+  Six passes later (#2918, #2952, #2957, #3000, #3012, #3017 all left it
   alone), a plain `/api/logs?domain=bttrack&hours=720` query this pass
   showed `cdn.bttrack.com` now in traffic. Removed the entry and pinned it
   absent, exactly per the note's own instructions. **Add "re-query
