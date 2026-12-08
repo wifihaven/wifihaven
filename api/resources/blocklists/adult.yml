@@ -66,3 +66,15 @@ hosts:
   # shared CDN (xcdnpro.com -> sds.rncdn7.com, a multi-tenant CDN77-class
   # pool) — held out per the #2823 rule. A zero-gap pass is a valid outcome
   # for this category (precedent: #2503, #2212).
+  #
+  # traffic-driven addition (#3031): 30-day prod recent-apexes sweep across
+  # all 32 devices plus a short /api/logs "cam" keyword check, 2026-12-08.
+  # myfreecams.com is a major, well-known adult webcam site, not currently
+  # curated here. Only observed host is www.myfreecams.com, which CNAMEs to
+  # myfreecams.com.edge.your.org -> 163.237.254.73; the bare apex resolves
+  # separately (no CNAME) to 163.237.254.146. Both addresses are a
+  # dedicated Redwood Network Design block, not a shared CDN pool (no
+  # Cloudflare/CloudFront/Akamai/Fastly/GFE match), clearing the #2823
+  # rule. The unobserved cdn. sibling does not resolve (NXDOMAIN) — no
+  # residual-risk sibling to note.
+  - myfreecams.com

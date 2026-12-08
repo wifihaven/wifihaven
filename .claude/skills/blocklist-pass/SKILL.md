@@ -316,6 +316,61 @@ that edit in the same PR.** If a step above is now wrong, fix the step too.
 
 ## Learnings log (newest first)
 
+- **2026-12-08** (#3031) — **The serial `/api/logs` keyword-sweep procedure
+  (Step 0) can hang indefinitely in a way that looks like a slow unindexed
+  scan but isn't — two separate attempts this pass stalled for 10-14+
+  minutes on what should have been an instant local `cat` of an
+  already-cached token, with no curl process ever visible as the actual
+  bottleneck, well before the query itself ran.** Both were killed rather
+  than diagnosed further (environment-specific shell/backgrounding issue,
+  not a prod API or query problem — a direct, single foreground
+  `hours=168` query for the same keyword immediately afterward returned in
+  under 3 seconds). If a keyword sweep stalls with zero output for more
+  than ~2 minutes, don't trust that it's "almost done" — kill it and fall
+  back to (a) the already-pulled `recent-apexes` ranked list for a local,
+  free keyword grep (works for every category except the specific
+  low-byte-truncation cases #2823 documented), and (b) short, single-page,
+  foreground `/api/logs` queries with a reduced window (`hours=168`) and an
+  explicit `--max-time`, one at a time, only for the categories/keywords
+  that need the low-byte recall. Note the reduced-coverage tradeoff in the
+  evidence doc rather than silently presenting it as the full sweep.
+- **2026-12-08** (#3031) — **A RESIDUAL RISK note's removal trigger is
+  worth literally re-checking every pass, not just leaving as a comment —
+  this pass is the first time one actually materialized.** `bttrack.com`
+  was added (#2911) with an explicit note that `cdn.bttrack.com`/
+  `video.bttrack.com` were unobserved Akamai-fronted siblings and "if
+  either shows up in traffic, remove this entry and pin its absence."
+  Six passes later (#2918, #2952, #2957, #3000, #3012, #3017 all left it
+  alone), a plain `/api/logs?domain=bttrack&hours=720` query this pass
+  showed `cdn.bttrack.com` now in traffic. Removed the entry and pinned it
+  absent, exactly per the note's own instructions. **Add "re-query
+  `/api/logs` for each RESIDUAL RISK sibling" as a fixed, cheap step every
+  pass** (it already is, Step 2.4 — this is confirmation that the step
+  pays for itself, not a new step).
+- **2026-12-08** (#3031) — **An apex that reads as a category's keyword
+  match but whose observed subdomain is self-descriptively a DIFFERENT
+  category's infra is worth checking against that other category even when
+  the CDN check disqualifies it anyway — the two checks are independent and
+  both are useful signal for a future pass.** `data4game.com` matched the
+  `games` keyword sweep on "game" but its only observed host,
+  `playableads.data4game.com`, names itself as ad-tech (playable ads), not
+  game content — the same "classify by function, not by where the name
+  landed" principle as the 2026-10-02 adult/ads chain-hop entry below, just
+  surfacing from the games side this time. It turned out to be
+  Akamai-fronted either way, so this pass didn't have to pick a category
+  for it, but a future pass should check `ads.yml` fit for any
+  `games`-keyword match whose subdomain reads as `playableads`/`adtag`/
+  similar.
+- **2026-12-08** (#3031) — **A Google App Engine custom-domain frontend
+  (CNAME to `ghs.googlehosted.com`/`ghsX.googlehosted.com`) is a THIRD
+  distinct Google-hosting pattern alongside the shared GFE product pool
+  (`SharedGfeHosts`, disqualifying) and a GCP customer load
+  balancer/Compute Engine address (`#2836`, not disqualifying) — treat it
+  as the disqualifying kind.** `googlehosted.com` is Google's shared
+  App-Engine-custom-domain-mapping frontend, serving arbitrary customers'
+  App Engine apps behind one shared product surface, not a dedicated
+  customer IP the way a GCP LB/GCE address is. `pointblanktrack.com`'s only
+  observed host CNAMEd onto it; held out on that basis.
 - **2026-11-24** (#3017) — **New this pass (the Azure Front Door classification
   itself is #3000's, not new here): `*.awsglobalaccelerator.com` (AWS Global
   Accelerator) is a network-layer router to the customer's OWN dedicated

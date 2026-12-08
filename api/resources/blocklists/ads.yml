@@ -827,18 +827,16 @@ hosts:
   # all 30 devices, 2026-10-13. Observed hosts are from 90 days of
   # /api/logs, resolved on 2026-10-13.
   #
-  # bttrack.com is Bidtellect's native-advertising RTB exchange (Netify,
-  # Cookiepedia Targeting/Advertising cookies, a /pixel/cookiesync endpoint).
-  # The "bt" prefix reads like the unrelated open-source `bttrack` BitTorrent
-  # tracker, but the domain's owner is Bidtellect. Only the bare apex was ever
-  # observed (70 rows). It answers on two dedicated blocks, which rotated during
-  # the pass: 192.132.33.67-69 (whois: Bidtellect Inc.) and 64.38.119.42-44
-  # (whois: BroadbandONE). RESIDUAL RISK: cdn.bttrack.com and video.bttrack.com
-  # CNAME onto shared Akamai edges (a1093.dscb.akamai.net). Neither has been
-  # observed, but this apex entry suffix-matches them, so a device that ever
-  # resolves one would put Akamai edges into bl_ads. If either shows up in
-  # traffic, remove this entry and pin its absence (the ebayadservices.com
-  # precedent, #2816).
+  # bttrack.com (Bidtellect's native-advertising RTB exchange) was REMOVED
+  # on 2026-12-08 (#3031): the RESIDUAL RISK noted when it was added (#2911)
+  # has materialized — cdn.bttrack.com is now observed in prod traffic and
+  # CNAMEs onto shared Akamai EdgeSuite edges (a1093.dscb.akamai.net,
+  # 23.45.123.142/.204), the same collateral the #2823 rule exists to avoid.
+  # The bare apex (still on dedicated 192.132.33.67-69) stays genuinely
+  # ad-tech, but the suffix-match means listing it would also arm the
+  # Akamai-fronted cdn. host. Pinned absent in BundledBlocklistsSpec per the
+  # ebayadservices.com precedent (#2816). Do not re-add on the "bare apex is
+  # dedicated" reasoning alone — check the currently-observed host first.
   #
   # loudecho.ai is LoudEcho, an agentic AI ad buyer for marketers and
   # publishers: another `.ai`-TLD ad network (axon.ai/nexverse.ai class). The
@@ -860,7 +858,6 @@ hosts:
   # linkedin-ei.com is LinkedIn Corporation's own RUM/perf domain (whois), but
   # its only observed host, rum22.perf.linkedin-ei.com, answers on Cloudflare
   # (104.18.x). Confirmed ownership does not clear the #2823 rule.
-  - bttrack.com
   - loudecho.ai
   #
   # traffic-driven pass (#2918): 30-day prod recent-apexes sweep across all 29
@@ -1136,3 +1133,28 @@ hosts:
   # including the specific apexes and sources, in
   # evidence/multi-category-classification-3012.md rather than duplicated
   # here.
+  #
+  # traffic-driven additions (#3031): 30-day prod recent-apexes sweep across
+  # all 32 devices plus a short /api/logs keyword check, 2026-12-08.
+  # gssprt.jp is Geniee, Inc. (TYO:6562), a Tokyo ad-tech company whose core
+  # business is the Geniee SSP (RTB-based, ~29% of the Japanese SSP market
+  # per a 2019 Deloitte Tohmatsu MIC Research Institute estimate). Observed
+  # host cs.gssprt.jp (a cookie-sync endpoint) CNAMEs to
+  # common-jp.genieesspv.jp, on dedicated GENIEE-NET addresses
+  # (203.137.133.36-40) — not a shared CDN, clears the #2823 rule.
+  # bluexad.ai is BlueX (bluexad.ai is the company's own domain), an
+  # AI-native mobile-app ad exchange/SDK that grew out of Domob's mobile ad
+  # network, Singapore-based under BlueFocus Communication Group — another
+  # instance of the recurring ads-wearing-a-`.ai`-TLD trap (axon.ai/
+  # vdo.ai/mediayo.ai class). Observed host adx-track.bluexad.ai resolves
+  # (direct A record, no CNAME) to 43.166.159.29, a non-portable allocation
+  # to Aceville Pte. Ltd — Tencent Cloud's Singapore contracting entity for
+  # its international cloud services (AS132203, abuse contact
+  # qcloud_net_duty@tencent.com). Same "dedicated Tencent Cloud compute
+  # address" class the adxflyer.com/nexverse.ai precedent above already
+  # treats as clean, not the "Tencent Cloud CDN-fronted" skip class
+  # (admbucket.com, same precedent) — there is no CNAME onto any Tencent
+  # CDN product here, just a direct address in Tencent's cloud IP space.
+  # Both absent from ads-extended at the apex.
+  - bluexad.ai
+  - gssprt.jp
