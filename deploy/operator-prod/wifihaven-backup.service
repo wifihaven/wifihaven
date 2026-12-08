@@ -1,0 +1,11 @@
+[Unit]
+Description=WifiHaven hosted prod: nightly Postgres dump to R2 (#3024)
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# The operator-prod install dir (deploy/operator-prod/README.md).
+WorkingDirectory=/opt/wifihaven-prod
+ExecStart=/usr/bin/env bash ./backup.sh

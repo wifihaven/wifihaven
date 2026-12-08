@@ -626,6 +626,22 @@ locals {
       paused   = false
       summary  = "Blocklist {{ $labels.blocklist_id }} cannot be refreshed: its upstream URL answers with a 4xx (404/410/401/403), so the API is serving the rows it seeded earlier and will keep doing so. This is a configuration problem, not a flaky network: the source was retired or now requires credentials. FIRST: grep the API log (Loki: {service=\"wifihaven-api\", env=\"production\"} |= \"failed to fetch bundled blocklist\") for the URL and status, then check that URL with curl. The URL lives in api/resources/blocklists/<blocklist_id>.yml. Dashboard: enforcement, 'Bundled blocklist fetches by outcome (#2978)'."
     }
+
+    # W21 (#3024) — the nightly off-box prod Postgres backup has stopped landing.
+    # deploy/operator-prod/backup.sh writes this textfile gauge only after the
+    # dump is uploaded to R2 and listed there; Alloy on the home server ships it.
+    # 30h = one missed nightly run plus slack for the 10-minute randomized delay.
+    # No-data (before cutover, while env="home", or before the first backup)
+    # stays OK; the external uptime check C8 covers the box being down.
+    w21 = {
+      title    = "W21 Prod backup is stale"
+      expr     = "time() - max(wifihaven_backup_last_success_timestamp_seconds{env=\"prod\"})"
+      window_s = 300
+      gt       = 108000
+      for      = "10m"
+      paused   = false
+      summary  = "No prod Postgres dump has reached the R2 bucket in over 30 hours (#3024). The off-box copy is the only recovery path for the home-server DB. FIRST: on the server, `systemctl status wifihaven-backup.service` and `journalctl -u wifihaven-backup.service -n 100`. Common causes: R2 token expired or revoked, .env missing a WIFIHAVEN_BACKUP_* key (backup.sh lists them), disk full under /var/tmp, Postgres down. Dashboard: API health, 'Prod backup age'."
+    }
   }
 }
 
