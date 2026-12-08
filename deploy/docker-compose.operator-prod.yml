@@ -66,3 +66,79 @@ services:
     env_file:
       - .env
     mem_limit: 2g
+
+  # Metrics shipper (#3024). The Render alloy worker scrapes Render's private
+  # network and can't reach this box, so prod's app metrics are shipped from
+  # here: scrape the API over the compose network, remote_write to Grafana
+  # Cloud Prometheus. Same Alloy pin as deploy/alloy/Dockerfile. If this box is
+  # down, so is Alloy; the external uptime check (alert C8,
+  # infra/grafana/synthetic-monitoring.tf) covers that case.
+  #
+  # Required settings fail `compose up` (":?") rather than start a scraper that
+  # ships nothing. WIFIHAVEN_METRICS_ENV_LABEL is the `env` label every series
+  # gets: "home" during the soak, so it doesn't mix with Render prod's
+  # env="prod" series; "prod" at cutover, so dashboards and the C-series
+  # alerts follow prod here.
+  alloy:
+    image: grafana/alloy:v1.5.1
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      GRAFANA_CLOUD_PROM_URL: ${GRAFANA_CLOUD_PROM_URL:?GRAFANA_CLOUD_PROM_URL required (Grafana Cloud remote_write URL)}
+      GRAFANA_CLOUD_PROM_USER: ${GRAFANA_CLOUD_PROM_USER:?GRAFANA_CLOUD_PROM_USER required}
+      GRAFANA_CLOUD_PROM_PASSWORD: ${GRAFANA_CLOUD_PROM_PASSWORD:?GRAFANA_CLOUD_PROM_PASSWORD required}
+      WIFIHAVEN_METRICS_SCRAPE_TOKEN: ${WIFIHAVEN_METRICS_SCRAPE_TOKEN:?WIFIHAVEN_METRICS_SCRAPE_TOKEN required}
+      WIFIHAVEN_METRICS_ENV_LABEL: ${WIFIHAVEN_METRICS_ENV_LABEL:?WIFIHAVEN_METRICS_ENV_LABEL required ("home" during the soak, "prod" after cutover)}
+    configs:
+      - source: alloy_config
+        target: /etc/alloy/config.alloy
+    volumes:
+      - alloydata:/var/lib/alloy/data
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      # No inbound role; keep Alloy's own HTTP server on loopback.
+      - --server.http.listen-addr=127.0.0.1:12345
+    mem_limit: 512m
+
+volumes:
+  alloydata:
+
+# Inline so update.sh, which refreshes this compose file from main, keeps the
+# Alloy config current too. No ${...} inside: compose would interpolate it.
+configs:
+  alloy_config:
+    content: |
+      prometheus.scrape "api_prod" {
+        targets = [
+          {
+            __address__ = "api:8080",
+            instance    = "wifihaven-home",
+            env         = sys.env("WIFIHAVEN_METRICS_ENV_LABEL"),
+          },
+        ]
+        metrics_path    = "/metrics"
+        scheme          = "http"
+        scrape_interval = "30s"
+
+        authorization {
+          type        = "Bearer"
+          credentials = sys.env("WIFIHAVEN_METRICS_SCRAPE_TOKEN")
+        }
+
+        forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+      }
+
+      prometheus.remote_write "grafana_cloud" {
+        endpoint {
+          url = sys.env("GRAFANA_CLOUD_PROM_URL")
+
+          basic_auth {
+            username = sys.env("GRAFANA_CLOUD_PROM_USER")
+            password = sys.env("GRAFANA_CLOUD_PROM_PASSWORD")
+          }
+        }
+      }
