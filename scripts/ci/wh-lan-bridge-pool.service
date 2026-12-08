@@ -1,0 +1,50 @@
+## systemd unit that re-provisions the VM e2e LAN bridge pool at boot.
+##
+## WHY THIS EXISTS: `ip link add … type bridge` devices are NOT persistent
+## across reboots. The pool (wh-lan0..wh-lan6) is created once by
+## scripts/vm/lan-bridge-pool-bootstrap.sh, but after a reboot only whatever
+## is persistent survives — often just wh-lan0. When the pool collapses to a
+## single bridge, Gate 3b fails at VM bring-up with
+##   [router-vm] error: LAN bridge pool exhausted — every wh-lan* is in use …
+## and because the sole surviving bridge doubles as the reaper-protected
+## "headroom" slot (scripts/vm/lib.sh::wh_reap_orphan_bridges skips the
+## highest-numbered bridge), a stuck tap on it is never reclaimed and every
+## CD re-run stays red. See docs/ops/kvm-runner.md and
+## https://github.com/wifihaven/wifihaven/issues/3030.
+##
+## This unit runs the SAME bootstrap script at boot so the pool-size invariant
+## (bridge-pool-size - 1 >= worst-case concurrent VM arms) survives reboots.
+## It does NOT duplicate the bridge-creation logic — lan-bridge-pool-bootstrap.sh
+## stays the single source of truth; this unit only schedules it.
+##
+## Install via (see docs/ops/kvm-runner.md § "Bridge pool"):
+##   sudo cp 'scripts/ci/wh-lan-bridge-pool.service' /etc/systemd/system/wh-lan-bridge-pool.service
+##   sudo sed -i -e "s|<REPO_CHECKOUT>|$PWD|g" /etc/systemd/system/wh-lan-bridge-pool.service
+##   sudo systemctl daemon-reload
+##   sudo systemctl enable --now wh-lan-bridge-pool.service
+##
+## <REPO_CHECKOUT> is the absolute path of the wifihaven checkout on the host
+## (the same one used for the one-time bootstrap). The kvm-runner@.service
+## instances Want/After this unit, so the pool is provisioned before any
+## runner can pick up a job.
+
+[Unit]
+Description=WifiHaven VM e2e — provision wh-lan* LAN bridge pool
+# iproute2 is available early; the pool only needs the kernel + /etc/qemu.
+# Ordered before the runners so a freshly-booted host has the full pool
+# before any job reaches wh_pick_lan_bridge.
+Before=kvm-runner@.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+# Keep the unit "active" after the script exits so `systemctl status` and the
+# runners' After= ordering see a completed provisioning step, not a dead unit.
+RemainAfterExit=yes
+# Default pool size is 7 (wh-lan0..wh-lan6); override here if you changed the
+# invariant, e.g.:  Environment=WH_LAN_BRIDGE_POOL_SIZE=8
+# Runs as root; the script's internal `sudo` calls are no-ops under root.
+ExecStart=<REPO_CHECKOUT>/scripts/vm/lan-bridge-pool-bootstrap.sh
+
+[Install]
+WantedBy=multi-user.target

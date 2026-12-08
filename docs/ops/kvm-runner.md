@@ -214,6 +214,31 @@ created by `scripts/vm/lan-bridge-pool-bootstrap.sh`, which also appends
 sudo scripts/vm/lan-bridge-pool-bootstrap.sh
 ```
 
+> **Re-provision the pool at boot — not optional.** `ip link add … type
+> bridge` devices are **not persistent across reboots**. Running the bootstrap
+> once is not enough: after a reboot the pool collapses to whatever survives
+> (often just `wh-lan0`), and because that sole bridge is also the
+> reaper-protected headroom slot, Gate 3b wedges on `LAN bridge pool exhausted`
+> until someone reprovisions by hand. That is exactly what took Master API/UI
+> CD red on 2026-12-08 ([#3030](https://github.com/wifihaven/wifihaven/issues/3030)).
+> Install the boot-time unit so the pool is recreated on every boot, before any
+> runner picks up a job:
+>
+> ```bash
+> # From the host's wifihaven checkout (the same one used above):
+> sudo cp 'scripts/ci/wh-lan-bridge-pool.service' /etc/systemd/system/wh-lan-bridge-pool.service
+> sudo sed -i -e "s|<REPO_CHECKOUT>|$PWD|g" /etc/systemd/system/wh-lan-bridge-pool.service
+> sudo systemctl daemon-reload
+> sudo systemctl enable --now wh-lan-bridge-pool.service
+> ```
+>
+> The unit (`scripts/ci/wh-lan-bridge-pool.service`) is a `oneshot` that re-runs
+> the same bootstrap script — it does not duplicate the bridge logic. The
+> `kvm-runner@.service` instances `Wants=`/`After=` it, so a freshly-booted
+> host provisions the full pool before any job reaches `wh_pick_lan_bridge`.
+> Verify after a reboot with `ip -br link show type bridge | grep wh-lan` —
+> expect `wh-lan0..wh-lan6`.
+
 Resulting `/etc/qemu/bridge.conf` (on top of any pre-existing entries):
 
 ```

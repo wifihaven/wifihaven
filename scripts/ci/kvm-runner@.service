@@ -17,8 +17,12 @@
 
 [Unit]
 Description=GitHub Actions runner (WifiHaven, KVM) — instance %i
-After=network-online.target docker.service
+After=network-online.target docker.service wh-lan-bridge-pool.service
 Wants=network-online.target
+# The VM e2e LAN bridge pool is not reboot-persistent (ip-link bridges vanish
+# on reboot). Pull in + order after its provisioning unit so a job never picks
+# up on a freshly-booted host whose pool has collapsed to wh-lan0 (#3030).
+Wants=wh-lan-bridge-pool.service
 
 [Service]
 Type=simple
