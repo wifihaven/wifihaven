@@ -299,6 +299,36 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "title": "External /api/health probe success (prod)",
+      "description": "probe_success from Grafana Synthetic Monitoring public probes hitting https://api.wifihaven.net/api/health every 2 min (#3024, infra/grafana/synthetic-monitoring.tf). 1 = 200 with \"db\":\"ok\". Measured from outside the operator's server, so it still reports when the box or Alloy is down. Feeds critical alert C8. Prod-only: ignores the $env selector.",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "id": 9,
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": { "drawStyle": "line", "fillOpacity": 10, "showPoints": "never", "lineWidth": 1 }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "calcs": ["lastNotNull", "min"] },
+        "tooltip": { "mode": "multi", "sort": "none" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "avg by (probe) (probe_success{job=\"wifihaven-prod-api-health\"})",
+          "legendFormat": "{{probe}}",
+          "refId": "A"
+        }
+      ]
     }
   ],
   "refresh": "30s",
