@@ -26,7 +26,8 @@ name: Master API/UI CD
 #                                     + #1194 deploy-safety guardrails are the safety net):
 #                                       • retag-latest       — promote sha-<commit> → :latest
 #                                                              via `docker buildx imagetools create`
-#                                       • deploy-prod-render — curl prod deploy hook + health poll
+#                                       • deploy-prod        — Render hook or home-server timer,
+#                                                              then poll /api/version for the sha (#3024)
 #                                       • deploy-spa-prod    — build + wrangler push to
 #                                                              wifihaven Pages project (#613)
 #
@@ -508,7 +509,7 @@ jobs:
   # docker-compose stack. Same semantic coverage (timeLimit → blockReason,
   # pause → Paused, schedule → Schedule, HostId variants, etag round-trip,
   # legacy `hostname` rejection) plus 401 / 4xx negatives per endpoint.
-  # Blocks API publish (retag-latest, deploy-prod-render) and the SPA prod
+  # Blocks API publish (retag-latest, deploy-prod) and the SPA prod
   # deploy by sitting directly on their `needs:`.
   # ── 5a0. Prune leaked staging test routers (#2179) ────────────────────────
   # #2146 made POST /api/admin/routers 403 once the calling admin's household
@@ -629,28 +630,39 @@ jobs:
           echo "Promoting $src → $dst"
           docker buildx imagetools create -t "$dst" "$src"
 
-  # 6b. Trigger the Render prod deploy hook + wait for healthy. Prod tracks
-  # the `:latest` tag, so this must run after retag-latest has moved the
-  # pointer — or Render will deploy whatever was on `:latest` before. We
-  # depend on retag-latest to enforce ordering.
-  deploy-prod-render:
-    name: Deploy production (Render)
+  # 6b. Roll prod forward to the just-promoted :latest and confirm it is
+  # serving THIS build. Where prod runs comes from api_prod_origin in
+  # infra/cloudflare/terraform.tfvars (scripts/prod-origin.sh), the same value
+  # that points api.wifihaven.net's DNS, so the cutover flip moves both (#3024):
+  #   render — fire the Render prod deploy hook (Render does not poll ghcr).
+  #   tunnel — nothing to fire: the operator's home server pulls :latest on its
+  #            5-minute wifihaven-update.timer (deploy/operator-prod/README.md).
+  # Either way the job then polls /api/version until the served sha is this
+  # commit's, like deploy-staging (#1140). A health poll alone can't tell the
+  # old container from the new one. Must run after retag-latest, or the
+  # deploy would pick up whatever was on :latest before.
+  deploy-prod:
+    name: Deploy production
     if: github.ref == 'refs/heads/main'
     # retag-latest transitively depends on all three staging gates, so naming
     # it here is sufficient to keep prod behind a green staging smoke (#1461).
     needs: [retag-latest]
     runs-on: ubuntu-latest
     steps:
-      # #1390: checkout for the composite annotation action. Derive the short
-      # sha locally rather than threading build-image's output through
-      # retag-latest — `github.sha` is the same commit that built this image.
+      # #1390: checkout for the composite annotation action and
+      # scripts/prod-origin.sh. Derive the short sha locally rather than
+      # threading build-image's output through retag-latest — `github.sha` is
+      # the same commit that built this image.
       - uses: actions/checkout@v6
 
-      - name: Derive short SHA
+      - name: Derive short SHA and prod origin
         id: ver
         run: |
           set -eu
           echo "short_sha=$(echo "${GITHUB_SHA}" | cut -c1-7)" >> "$GITHUB_OUTPUT"
+          origin="$(scripts/prod-origin.sh)"
+          echo "Prod origin: ${origin}"
+          echo "origin=${origin}" >> "$GITHUB_OUTPUT"
 
       - name: Annotate deploy started (Grafana)
         uses: ./.github/actions/grafana-annotation
@@ -662,6 +674,7 @@ jobs:
           lifecycle: started
 
       - name: Trigger Render prod deploy hook
+        if: steps.ver.outputs.origin == 'render'
         env:
           RENDER_DEPLOY_HOOK_PROD: ${{ secrets.RENDER_DEPLOY_HOOK_PROD }}
         run: |
@@ -669,18 +682,32 @@ jobs:
             -X POST "$RENDER_DEPLOY_HOOK_PROD" >/dev/null
           echo "Production deploy hook accepted."
 
-      - name: Wait for production to be healthy
+      - name: Wait for production to serve THIS build
+        env:
+          EXPECTED_SHA: ${{ steps.ver.outputs.short_sha }}
+          ORIGIN: ${{ steps.ver.outputs.origin }}
         run: |
-          deadline=$(( $(date +%s) + 480 ))
+          # Render (standard plan) rolls over in a few minutes. The home
+          # server needs up to one 5-min timer tick, the image pull, JVM start
+          # and Flyway, so it gets longer. A timeout here is a failed deploy:
+          # the Grafana annotation below marks it, and the external uptime
+          # check (infra/grafana) pages if prod stays down.
+          set -u
+          if [ "$ORIGIN" = tunnel ]; then budget=1500; else budget=900; fi
+          echo "Expecting served sha=${EXPECTED_SHA} from ${ORIGIN} within ${budget}s"
+          deadline=$(( $(date +%s) + budget ))
           while (( $(date +%s) < deadline )); do
-            if curl --fail --silent --max-time 10 \
-                 "${PROD_API_URL}/api/health" | grep -q '"db":\s*"ok"'; then
-              echo "Production is healthy."
+            served=$(curl --fail --silent --max-time 15 \
+                       "${PROD_API_URL}/api/version" \
+                     | grep -oE '"sha":"[^"]*"' | cut -d'"' -f4 || true)
+            if [ "$served" = "$EXPECTED_SHA" ]; then
+              echo "Production is serving the just-deployed build (sha=${served})."
               exit 0
             fi
-            sleep 10
+            echo "Still waiting — served sha=${served:-<none>}, want ${EXPECTED_SHA}"
+            sleep 15
           done
-          echo "Timed out waiting for production /api/health." >&2
+          echo "Timed out waiting for production to serve sha=${EXPECTED_SHA}." >&2
           exit 1
 
       - name: Annotate deploy live (Grafana)
@@ -706,7 +733,7 @@ jobs:
   # 6d. Deploy SPA to Cloudflare Pages (prod). Independent of the API
   # promotion (Render and Cloudflare are separate planes), gated only on
   # smoke-staging. Cross-origin SPA↔API skew between this job and
-  # deploy-prod-render is bounded to the duration of either job.
+  # deploy-prod is bounded to the duration of either job.
   deploy-spa-prod:
     name: Deploy SPA to Cloudflare Pages (prod) (deploy-production)
     if: github.ref == 'refs/heads/main'

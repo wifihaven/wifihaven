@@ -8,7 +8,7 @@ name: VM e2e (Gate 3b — API/UI-side staging smoke)
 # Answers: "does this API/UI build still work for routers that are
 # actually deployed in the field?" The router under test is the
 # known-good last-published image — what customers are running. Red here
-# blocks API/UI prod publish (retag-latest / deploy-prod-render /
+# blocks API/UI prod publish (retag-latest / deploy-prod /
 # deploy-spa-prod), even when Gate 1's contract goldens are green —
 # that's the whole point of running against the last-published router.
 #
