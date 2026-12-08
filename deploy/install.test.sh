@@ -330,12 +330,36 @@ else
 fi
 
 # ── 18. #3024: update.sh refreshes every in-repo compose overlay listed in
-#       compose.env (not just docker-compose.prod.yml), keeping a .bak.
-if grep -q 'refresh_compose_file' "${SCRIPTS_DIR}/update.sh"; then
+#       compose.env (not just docker-compose.prod.yml), keeping a .bak and
+#       the old file when a fetch fails. Run the refresh block for real with
+#       curl stubbed to "download" from a fake repo dir.
+T18="$(mktemp -d)"
+mkdir -p "${T18}/repo/deploy" "${T18}/install"
+echo new-prod    > "${T18}/repo/deploy/docker-compose.prod.yml"
+echo new-overlay > "${T18}/repo/deploy/docker-compose.operator-prod.yml"
+echo old-prod    > "${T18}/install/docker-compose.prod.yml"
+echo old-overlay > "${T18}/install/docker-compose.operator-prod.yml"
+echo old-metrics > "${T18}/install/docker-compose.metrics.yml"
+REFRESH_BLOCK="$(awk '/^refresh_compose_file\(\)/{f=1} f{print} f&&/^done$/{exit}' "${SCRIPTS_DIR}/update.sh")"
+set +e
+(
+  cd "${T18}/install"
+  REPO_RAW="file://${T18}/repo"
+  COMPOSE_FILE_ARGS=(-f docker-compose.prod.yml -f docker-compose.operator-prod.yml -f docker-compose.metrics.yml)
+  curl() { local out="" url=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; -*) shift;; *) url="$1"; shift;; esac; done
+           cp "${url#file://}" "$out" 2>/dev/null; }
+  eval "${REFRESH_BLOCK}"
+) >/dev/null 2>&1
+set -e
+if [[ "$(cat "${T18}/install/docker-compose.prod.yml")" == new-prod \
+   && "$(cat "${T18}/install/docker-compose.operator-prod.yml")" == new-overlay \
+   && "$(cat "${T18}/install/docker-compose.operator-prod.yml.bak")" == old-overlay \
+   && "$(cat "${T18}/install/docker-compose.metrics.yml")" == old-metrics ]]; then
   pass "update.sh refreshes the compose overlays listed in compose.env (#3024)"
 else
   fail "update.sh does not refresh compose overlays (#3024)"
 fi
+rm -rf "${T18}"
 
 # ── 19. #3024: the operator-prod overlay gives prod its own compose project
 #       (the dev stack on the same box is project "wifihaven") and pins
