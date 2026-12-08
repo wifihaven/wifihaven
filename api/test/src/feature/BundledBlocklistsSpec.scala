@@ -186,8 +186,6 @@ object BundledBlocklistsSpec
         assertTrue(ads.contains(Hostname.unsafe("vdo.ai"))) &&
         // traffic-driven addition pinned for presence (#2836)
         assertTrue(ads.contains(Hostname.unsafe("adnami.io"))) &&
-        // traffic-driven addition pinned for presence (#2911)
-        assertTrue(ads.contains(Hostname.unsafe("bttrack.com"))) &&
         // traffic-driven additions pinned for presence (#2952)
         assertTrue(ads.contains(Hostname.unsafe("stickyadstv.com"))) &&
         assertTrue(ads.contains(Hostname.unsafe("fout.jp"))) &&
@@ -564,6 +562,16 @@ object BundledBlocklistsSpec
         assertTrue(!adult.contains(Hostname.unsafe("unhappyweakness.com"))) &&
         assertTrue(!adult.contains(Hostname.unsafe("realizationnewestfangs.com")))
     },
+    // traffic-driven addition pinned for presence (#3031)
+    test("#3031: traffic-driven adult/ads additions are curated") {
+      for {
+        bundled <- BundledBlocklists.loadAll()
+        ads   = inlineHostsOf(bundled, "ads")
+        adult = inlineHostsOf(bundled, "adult")
+      } yield assertTrue(adult.contains(Hostname.unsafe("myfreecams.com"))) &&
+        assertTrue(ads.contains(Hostname.unsafe("gssprt.jp"))) &&
+        assertTrue(ads.contains(Hostname.unsafe("bluexad.ai")))
+    },
     test("#3000: CDN-fronted blocklist-pass candidates stay out of every inline list") {
       // Each read as genuine ad-tech (customads.co's cdn1./cdn2./trk.
       // subdomain shape) or a genuine games companion apex (xboxservices.com,
@@ -617,6 +625,33 @@ object BundledBlocklistsSpec
             .filter { x =>
               val xv = x.value.toLowerCase
               xv == "ebayadservices.com" || xv.endsWith(".ebayadservices.com")
+            }
+            .map(x => s"${bl.id.value}:${x.value}")
+        }
+      } yield
+      // liveness anchor: the ads list loaded, so the absence check is not vacuous
+      assertTrue(inlineHostsOf(inlineLists, "ads").contains(Hostname.unsafe("mgid.com"))) &&
+        assertTrue(offenders.isEmpty)
+    },
+    // #3031: bttrack.com was pinned present for presence (#2911) with a
+    // documented RESIDUAL RISK that cdn.bttrack.com/video.bttrack.com CNAME
+    // onto shared Akamai edges. This pass observed cdn.bttrack.com in prod
+    // traffic, materializing that risk, so the entry was removed. Pinned
+    // absent here so a later pass does not re-add it on the "bare apex is
+    // dedicated" reasoning that first let it in (the ebayadservices.com
+    // precedent, #2816).
+    test("#3031: Akamai-fronted bttrack.com stays out of every inline list") {
+      for {
+        inlineLists <- loadInlineOnly
+        offenders = inlineLists.flatMap { bl =>
+          val hosts = bl.content match {
+            case BundledBlocklistContent.Inline(hs) => hs
+            case _                                  => Nil
+          }
+          hosts
+            .filter { x =>
+              val xv = x.value.toLowerCase
+              xv == "bttrack.com" || xv.endsWith(".bttrack.com")
             }
             .map(x => s"${bl.id.value}:${x.value}")
         }
