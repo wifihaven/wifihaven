@@ -97,7 +97,7 @@ services:
     volumes:
       - alloydata:/var/lib/alloy/data
       # Textfile metrics written by operator-prod/backup.sh (last success,
-      # size, last restore check), shipped so alert W-backup sees them.
+      # size, last restore check), shipped so alerts W21/W22 see them.
       - ./backup-metrics:/backup-metrics:ro
     command:
       - run

@@ -10,7 +10,7 @@ Prod (`api.wifihaven.net`) moves off Render onto the operator's server
 | `wifihaven-update.timer` + drop-in | `deploy/systemd/` | Pulls `:latest` every 5 min on this box (`WIFIHAVEN_UPDATE_INTERVAL`); customer installs stay daily. |
 | Tunnel, DNS, SSH Access app | `infra/cloudflare/tunnel.tf` | `api` / `api-home` / `ssh` hostnames into the box with no inbound ports. Applied by CI on merge. |
 | Alloy | `docker-compose.operator-prod.yml` | Ships the API's metrics (and the backup metrics) to Grafana Cloud with `env=$WIFIHAVEN_METRICS_ENV_LABEL`. |
-| `backup.sh` + `wifihaven-backup.timer` | this dir | Nightly `pg_dump` to the R2 bucket in `infra/cloudflare/backups.tf`; restore check on Sundays. Alert W21 if it goes stale. |
+| `backup.sh` + `wifihaven-backup.timer` | this dir | Nightly `pg_dump` to the R2 bucket in `infra/cloudflare/backups.tf`; restore check on Sundays. Alerts W21 (backup) and W22 (restore check) if either goes stale. `update.sh` does not refresh these, so re-download them after a change on `main`. |
 | External uptime check | `infra/grafana/synthetic-monitoring.tf` | Grafana probes hit `api.wifihaven.net/api/health` from outside the box; alert C8 pages. |
 | CD prod job | `master-api-ui.yml` `deploy-prod` | Follows `api_prod_origin`, then waits for `/api/version` to serve the merged sha. |
 

@@ -1,5 +1,6 @@
-# Critical (page-now) alert rules — C1–C7
-# (#1404, parent #1381). Implements docs/design/alerting.md §7.1.
+# Critical (page-now) alert rules — C1–C8
+# (#1404, parent #1381). Implements docs/design/alerting.md §7.1. C8 (#3024)
+# is the external Synthetic Monitoring check on prod /api/health.
 #
 # Stacks on the warning set (#1405, alerting-rules-warning.tf): shares the
 # managed grafana_folder.alerts and var.prometheus_datasource_uid from

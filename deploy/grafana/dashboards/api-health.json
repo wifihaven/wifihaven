@@ -333,7 +333,7 @@
     {
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "title": "Prod backup age",
-      "description": "Hours since the last prod Postgres dump reached R2 (wifihaven_backup_last_success_timestamp_seconds) and since the last successful restore check (wifihaven_backup_last_restore_check_success_timestamp_seconds), both written by deploy/operator-prod/backup.sh on the home server (#3024). Nightly backup, weekly restore check. Alert W21 fires past 30h. Prod-only: ignores the $env selector.",
+      "description": "Hours since the last prod Postgres dump reached R2 (wifihaven_backup_last_success_timestamp_seconds) and since the last successful restore check (wifihaven_backup_last_restore_check_success_timestamp_seconds), both written by deploy/operator-prod/backup.sh on the home server (#3024). Nightly backup, weekly restore check. Alerts W21 (backup, past 30h) and W22 (restore check, past 8 days). Prod-only: ignores the $env selector.",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 32 },
       "id": 10,

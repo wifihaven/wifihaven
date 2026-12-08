@@ -45,7 +45,8 @@ if run --restore-check \
    && grep -q 'delete r2:wifihaven-prod-backups/daily/ --min-age 14d' "$T/calls" \
    && grep -q '^wifihaven_backup_last_success_timestamp_seconds [0-9]' "$T/install/backup-metrics/wifihaven_backup_last_success_timestamp_seconds.prom" \
    && [[ -f "$T/install/backup-metrics/wifihaven_backup_last_restore_check_success_timestamp_seconds.prom" ]] \
-   && grep -q 'DROP DATABASE wifihaven_restore_check' "$T/calls"; then
+   && grep -q 'DROP DATABASE wifihaven_restore_check' "$T/calls" \
+   && ! grep -q 'secret' "$T/calls"; then
   pass "dump, upload, prune after upload, metrics, restore check"
 else
   fail "happy path: $(cat "$T/out")"

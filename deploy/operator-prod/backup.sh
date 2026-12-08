@@ -13,8 +13,8 @@
 #   WIFIHAVEN_BACKUP_RETENTION_DAYS                 (default 14)
 #
 # On success it writes Prometheus textfile metrics to ./backup-metrics/, which
-# Alloy ships to Grafana Cloud; alert W-backup fires when the last success is
-# too old, so a silently failing backup doesn't go unnoticed.
+# Alloy ships to Grafana Cloud; alerts W21 (backup) and W22 (restore check)
+# fire when the last success is too old, so silent failures get noticed.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -66,15 +66,18 @@ echo "backup: dumping ${DB_NAME}"
 size="$(stat -c %s "$dump")"
 echo "backup: ${name} is ${size} bytes"
 
+# rclone settings go in a 0600 env file, not `-e KEY=value`, so the R2 secret
+# never appears in `ps` on the host.
+rclone_env="${work}/rclone.env"
+( umask 077; printf '%s\n' \
+    RCLONE_CONFIG_R2_TYPE=s3 \
+    RCLONE_CONFIG_R2_PROVIDER=Cloudflare \
+    "RCLONE_CONFIG_R2_ENDPOINT=${R2_ENDPOINT}" \
+    "RCLONE_CONFIG_R2_ACCESS_KEY_ID=${R2_KEY}" \
+    "RCLONE_CONFIG_R2_SECRET_ACCESS_KEY=${R2_SECRET}" \
+    RCLONE_S3_NO_CHECK_BUCKET=true > "$rclone_env" )
 rclone() {
-  docker run --rm -v "${work}:/data:ro" \
-    -e RCLONE_CONFIG_R2_TYPE=s3 \
-    -e RCLONE_CONFIG_R2_PROVIDER=Cloudflare \
-    -e RCLONE_CONFIG_R2_ENDPOINT="$R2_ENDPOINT" \
-    -e RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_KEY" \
-    -e RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET" \
-    -e RCLONE_S3_NO_CHECK_BUCKET=true \
-    "$RCLONE_IMAGE" "$@"
+  docker run --rm -v "${work}:/data:ro" --env-file "$rclone_env" "$RCLONE_IMAGE" "$@"
 }
 
 echo "backup: uploading to r2:${R2_BUCKET}/daily/${name}"
