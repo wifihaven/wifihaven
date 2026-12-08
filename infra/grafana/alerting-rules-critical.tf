@@ -108,6 +108,17 @@ locals {
       env       = "prod"
       summary   = "http_requests_total{env=\"prod\"} absent for 2m — the API process is dead or its scrape target is gone (the C6 5xx ratio can't even be computed). While the API is up the series is present and absent() yields nothing → no-data → OK; when it vanishes absent() returns 1 and this fires. If the Alloy scrape later exposes up{job=\"wifihaven-api\",env=\"prod\"}, prefer up == 0 (distinguishes scrape-failed from no-requests) — switch only after confirming that series exists (§7.1 C5)."
     }
+    c8 = {
+      title     = "C8 Prod /api/health unreachable (external probes)"
+      expr      = "avg(probe_success{job=\"wifihaven-prod-api-health\"})"
+      window_s  = 300
+      op        = "lt"
+      threshold = 0.5
+      for       = "6m"
+      severity  = "critical"
+      env       = "prod"
+      summary   = "Most Grafana Synthetic Monitoring probes have failed GET https://api.wifihaven.net/api/health (non-200, or no \"db\":\"ok\") for 6m (#3024). Evaluated from outside the operator's server, so it fires even when the box, its uplink, the tunnel or Alloy is down — the case C5 can't distinguish. Likely causes: a bad image rolled out by the 5-min update timer (roll back by retagging :latest), the box or cloudflared down, or Postgres down. The check runs every 2 min from 3 probes, so 6m is ~3 consecutive failures. No probe data (check disabled) → no-data → OK."
+    }
     c6 = {
       title     = "C6 API 5xx error ratio"
       expr      = "(sum(rate(http_requests_total{status=~\"5..\",env=\"prod\"}[5m])) / sum(rate(http_requests_total{env=\"prod\"}[5m]))) and (sum(rate(http_requests_total{env=\"prod\"}[5m])) > 0.05)"

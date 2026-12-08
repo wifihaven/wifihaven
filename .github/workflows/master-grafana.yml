@@ -78,12 +78,22 @@ jobs:
           # operator_email has no default — the alerting resources (#1403) can't
           # apply without it, so gate on it too rather than red-failing the apply.
           GRAFANA_OPERATOR_EMAIL: ${{ secrets.GRAFANA_OPERATOR_EMAIL }}
+          GRAFANA_SM_URL: ${{ secrets.GRAFANA_SM_URL }}
+          GRAFANA_SM_ACCESS_TOKEN: ${{ secrets.GRAFANA_SM_ACCESS_TOKEN }}
         run: |
           if [ -n "$GRAFANA_URL" ] && [ -n "$GRAFANA_AUTH" ] && [ -n "$TF_API_TOKEN" ] && [ -n "$GRAFANA_OPERATOR_EMAIL" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::notice::GRAFANA_URL / GRAFANA_AUTH / TF_API_TOKEN / GRAFANA_OPERATOR_EMAIL not all set — skipping dashboard deploy. See infra/grafana/README.md for the one-time backend setup."
+            exit 0
+          fi
+          # #3024: the external prod uptime check needs Synthetic Monitoring
+          # creds. A configured stack without them is a misconfiguration, not a
+          # reason to skip: fail loud rather than silently ship no uptime alert.
+          if [ -z "$GRAFANA_SM_URL" ] || [ -z "$GRAFANA_SM_ACCESS_TOKEN" ]; then
+            echo "::error title=Synthetic Monitoring secrets missing::Set GRAFANA_SM_URL and GRAFANA_SM_ACCESS_TOKEN (Grafana Cloud → Testing & synthetics → Synthetics → Config). infra/grafana/synthetic-monitoring.tf needs them (#3024)."
+            exit 1
           fi
 
       - name: Set up Terraform
@@ -106,6 +116,9 @@ jobs:
           # Alert contact-point destination (#1403). Never committed; the
           # operator's email is a GitHub secret fed as a TF var.
           TF_VAR_operator_email: ${{ secrets.GRAFANA_OPERATOR_EMAIL }}
+          # External prod uptime check (#3024, synthetic-monitoring.tf).
+          TF_VAR_sm_url: ${{ secrets.GRAFANA_SM_URL }}
+          TF_VAR_sm_access_token: ${{ secrets.GRAFANA_SM_ACCESS_TOKEN }}
         run: |
           # The HCP workspace (TF_WORKSPACE=grafana) must already exist — it is a
           # one-time, operator-gated setup step, NOT created by this pipeline (see
