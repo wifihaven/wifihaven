@@ -49,6 +49,13 @@ The bootstrap uses `sudo` for both `ip link add` and `tee -a
 are appended. Run it once per host (or whenever you bump
 `WH_LAN_BRIDGE_POOL_SIZE`).
 
+> **The bridges are not reboot-persistent.** `ip link add` bridges vanish on
+> reboot, so running the bootstrap once is not enough — on a CI runner host,
+> install the boot-time unit (`scripts/ci/wh-lan-bridge-pool.service`) that
+> re-runs it on every boot. See
+> [`docs/ops/kvm-runner.md`](../../docs/ops/kvm-runner.md) § "Bridge pool"
+> and [#3030](https://github.com/wifihaven/wifihaven/issues/3030).
+
 **Per-run knobs**: to launch a second pair on a bootstrapped host, set
 `WH_RUN_ID` — the bridge is auto-picked from the pool and host ports are
 auto-allocated by `scripts/e2e-vm.sh`:
