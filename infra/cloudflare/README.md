@@ -29,16 +29,20 @@ Declarative config for everything Cloudflare-side (#613):
 
 - **Home-server prod tunnel** (#3024, `tunnel.tf`): the remotely managed
   Cloudflare Tunnel `wifihaven-home`, its ingress (`api`, `api-home` →
-  `http://localhost:<api_origin_port>`, `ssh` → `ssh://localhost:22`), the
-  proxied `api-home` / `ssh` CNAMEs, and a Cloudflare Access app on
-  `ssh.wifihaven.net` that admits only `ssh_access_emails`. `api.wifihaven.net`
+  `http://localhost:<api_origin_port>`, `ssh.wifihaven.net` and `ssh.brenn.app` → `ssh://localhost:22`), the
+  proxied `api-home` / `ssh` CNAMEs (the `ssh` one in both zones), and one
+  Cloudflare Access app covering both SSH hostnames that admits only
+  `ssh_access_emails`. `api.wifihaven.net`
   follows `api_prod_origin`: `"render"` (today) or `"tunnel"` (the cutover flip).
   The tunnel secret is generated here, so the HCP state now holds a secret;
   `terraform output -raw home_tunnel_token` gives the connector token for the
   server. Server side: [`deploy/operator-prod/README.md`](../../deploy/operator-prod/README.md).
   The CI token additionally needs `Account / Cloudflare Tunnel / Edit` and
   `Account / Access: Apps and Policies / Edit`, and Zero Trust must be set up
-  on the account once (team name + the free plan) in the dash.
+  on the account once (team name + the free plan) in the dash. Because
+  `ssh.brenn.app` lives in the `brenn.app` zone (looked up by name), the
+  token's zone resources must include `brenn.app` with `Zone / Zone / Read`
+  and `Zone / DNS / Edit`, not just `wifihaven.net`.
 
 - **Prod backup bucket** (#3024, `backups.tf`): R2 bucket
   `wifihaven-prod-backups` for the home server's nightly dumps
@@ -46,7 +50,8 @@ Declarative config for everything Cloudflare-side (#613):
   the dash, scoped to that bucket. The CI token needs
   `Account / Workers R2 Storage / Edit`.
 
-**Not managed here**: the zone itself (added once via the dash; NS flip at the
+**Not managed here**: the zones themselves (`wifihaven.net`, and `brenn.app`,
+which only gets the `ssh` record here) (added once via the dash; NS flip at the
 registrar is a one-shot manual step), and the GitHub repo secrets.
 
 ## State backend — remote (HCP Terraform)
