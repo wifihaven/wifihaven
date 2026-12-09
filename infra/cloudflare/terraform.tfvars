@@ -8,5 +8,6 @@ api_staging_cname_target = "wifihaven-api-staging.onrender.com"
 # Stays "render" until the cutover window; see deploy/operator-prod/README.md.
 api_prod_origin = "render"
 api_origin_port = 8081
-# Operator's Access login for ssh.wifihaven.net.
-ssh_access_emails = ["sameerbrenn@gmail.com"]
+# Access logins allowed on ssh.wifihaven.net (the Cloudflare account owner and
+# the operator's other addresses).
+ssh_access_emails = ["sameerbrenn@gmail.com", "sameer@creativedestruction.com", "raytrace@gmail.com"]
