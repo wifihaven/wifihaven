@@ -8,7 +8,7 @@
 #   api-home.wifihaven.net  → the same API, a test hostname for cutover step 2/3
 #                             (stand up + soak the home stack before DNS moves)
 #   ssh.wifihaven.net       → sshd on the server, behind a Cloudflare Access app
-#   ssh.brenn.app             that admits only var.ssh_access_emails (both
+#   ssh.brenn.app           → that admits only var.ssh_access_emails (both
 #                             hostnames, one app, one allow-list)
 #
 # The tunnel is *remotely managed*: the ingress rules below live in Cloudflare
@@ -57,6 +57,9 @@ data "cloudflare_zone" "brenn" {
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "home" {
   account_id = var.account_id
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.home.id
+
+  # The SSH ingress must never go live before Access covers it.
+  depends_on = [cloudflare_zero_trust_access_application.ssh]
 
   config {
     # Prod API. Routed in the tunnel from day one; it only receives traffic
@@ -123,6 +126,9 @@ resource "cloudflare_record" "ssh_brenn" {
   proxied = true
   ttl     = 1
   comment = "Cloudflare Tunnel wifihaven-home — SSH behind Access (#3024)"
+
+  # Publish the hostname only once Access covers it.
+  depends_on = [cloudflare_zero_trust_access_application.ssh]
 }
 
 # ── Access: only the operator reaches SSH ───────────────────────────────────
