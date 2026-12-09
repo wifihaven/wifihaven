@@ -1,0 +1,169 @@
+# Operator prod overlay (#3024): layered on docker-compose.prod.yml for the
+# hosted prod API (api.wifihaven.net) running on the operator's home server.
+# Customer self-hosted installs do NOT use this file.
+#
+#   docker compose -f docker-compose.prod.yml \
+#                  -f docker-compose.operator-prod.yml --env-file .env up -d
+#
+# install.sh/compose.env + update.sh layer it automatically once compose.env
+# lists it; see deploy/operator-prod/README.md for the one-time setup.
+#
+# Traffic reaches the API only through cloudflared on the host (Cloudflare
+# Tunnel, managed in infra/cloudflare). Bind the API to loopback in .env
+# (WIFIHAVEN_API_BIND=127.0.0.1) so it is never exposed on the LAN, and pick a
+# port that doesn't collide with the dev stack on the same box
+# (WIFIHAVEN_API_PORT=8081). That port must match `api_origin_port` in
+# infra/cloudflare/terraform.tfvars.
+
+# The dev stack on this box is compose project "wifihaven" (the install dir
+# name). A distinct project keeps prod's containers, network and pgdata volume
+# from colliding with it.
+name: wifihaven-prod
+
+services:
+  postgres:
+    # Sizing (#3024): prod Postgres is ~7 GB on disk with a small working set,
+    # but the box also runs Plex, whose transcodes stall the QLC NVMe and push
+    # the kernel into swap. Give Postgres its own 1 GB of shared_buffers so its
+    # hot pages don't depend on the page cache Plex competes for, and spread
+    # checkpoints out so continuous ingest writes arrive as fewer, smoother
+    # bursts on a drive that slows down under sustained writes.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - effective_cache_size=3GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - wal_compression=on
+      - -c
+      - max_wal_size=4GB
+      - -c
+      - checkpoint_timeout=15min
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - random_page_cost=1.1
+    # shared_buffers itself is anonymous mmap, not /dev/shm, but parallel
+    # query's dynamic shared memory lives in /dev/shm, and Docker's 64 MB
+    # default is too small for 16MB work_mem across parallel workers.
+    shm_size: 1g
+    # Soft reservation: under memory pressure the kernel reclaims from other
+    # containers first. The hard cap stops a runaway query from taking the box.
+    mem_reservation: 1536m
+    mem_limit: 3g
+
+  api:
+    # The base file passes only the self-hosted subset of env vars. Prod needs
+    # the full hosted set (Stripe, email, Loki, metrics token, CORS/ws
+    # origins, pool size, heap), so hand the container the whole .env. Keys
+    # the base file sets explicitly (DB host/port, HTTP port) still win.
+    # See deploy/operator-prod/env.example for the keys.
+    env_file:
+      - .env
+    mem_limit: 2g
+
+  # Metrics shipper (#3024). The Render alloy worker scrapes Render's private
+  # network and can't reach this box, so prod's app metrics are shipped from
+  # here: scrape the API over the compose network, remote_write to Grafana
+  # Cloud Prometheus. Same Alloy pin as deploy/alloy/Dockerfile. If this box is
+  # down, so is Alloy; the external uptime check (alert C8,
+  # infra/grafana/synthetic-monitoring.tf) covers that case.
+  #
+  # Required settings fail `compose up` (":?") rather than start a scraper that
+  # ships nothing. WIFIHAVEN_METRICS_ENV_LABEL is the `env` label every series
+  # gets: "home" during the soak, so it doesn't mix with Render prod's
+  # env="prod" series; "prod" at cutover, so dashboards and the C-series
+  # alerts follow prod here.
+  alloy:
+    image: grafana/alloy:v1.5.1
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      GRAFANA_CLOUD_PROM_URL: ${GRAFANA_CLOUD_PROM_URL:?GRAFANA_CLOUD_PROM_URL required (Grafana Cloud remote_write URL)}
+      GRAFANA_CLOUD_PROM_USER: ${GRAFANA_CLOUD_PROM_USER:?GRAFANA_CLOUD_PROM_USER required}
+      GRAFANA_CLOUD_PROM_PASSWORD: ${GRAFANA_CLOUD_PROM_PASSWORD:?GRAFANA_CLOUD_PROM_PASSWORD required}
+      WIFIHAVEN_METRICS_SCRAPE_TOKEN: ${WIFIHAVEN_METRICS_SCRAPE_TOKEN:?WIFIHAVEN_METRICS_SCRAPE_TOKEN required}
+      WIFIHAVEN_METRICS_ENV_LABEL: ${WIFIHAVEN_METRICS_ENV_LABEL:?WIFIHAVEN_METRICS_ENV_LABEL required ("home" during the soak, "prod" after cutover)}
+    configs:
+      - source: alloy_config
+        target: /etc/alloy/config.alloy
+    volumes:
+      - alloydata:/var/lib/alloy/data
+      # Textfile metrics written by operator-prod/backup.sh (last success,
+      # size, last restore check), shipped so alerts W21/W22 see them.
+      - ./backup-metrics:/backup-metrics:ro
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      # No inbound role; keep Alloy's own HTTP server on loopback.
+      - --server.http.listen-addr=127.0.0.1:12345
+    mem_limit: 512m
+
+volumes:
+  alloydata:
+
+# Inline so update.sh, which refreshes this compose file from main, keeps the
+# Alloy config current too. No ${...} inside: compose would interpolate it.
+configs:
+  alloy_config:
+    content: |
+      prometheus.scrape "api_prod" {
+        targets = [
+          {
+            __address__ = "api:8080",
+            instance    = "wifihaven-home",
+            env         = sys.env("WIFIHAVEN_METRICS_ENV_LABEL"),
+          },
+        ]
+        metrics_path    = "/metrics"
+        scheme          = "http"
+        scrape_interval = "30s"
+
+        authorization {
+          type        = "Bearer"
+          credentials = sys.env("WIFIHAVEN_METRICS_SCRAPE_TOKEN")
+        }
+
+        forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+      }
+
+      prometheus.exporter.unix "backup" {
+        set_collectors = ["textfile"]
+
+        textfile {
+          directory = "/backup-metrics"
+        }
+      }
+
+      prometheus.scrape "backup" {
+        targets         = prometheus.exporter.unix.backup.targets
+        scrape_interval = "60s"
+        forward_to      = [prometheus.relabel.backup_env.receiver]
+      }
+
+      prometheus.relabel "backup_env" {
+        rule {
+          target_label = "env"
+          replacement  = sys.env("WIFIHAVEN_METRICS_ENV_LABEL")
+        }
+        forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+      }
+
+      prometheus.remote_write "grafana_cloud" {
+        endpoint {
+          url = sys.env("GRAFANA_CLOUD_PROM_URL")
+
+          basic_auth {
+            username = sys.env("GRAFANA_CLOUD_PROM_USER")
+            password = sys.env("GRAFANA_CLOUD_PROM_PASSWORD")
+          }
+        }
+      }

@@ -6,6 +6,9 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=/opt/wifihaven/deploy
-ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --env-file .env pull
-ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --env-file .env up -d
+# install.sh patches this to the actual install dir (e.g. $HOME/.wifihaven).
+WorkingDirectory=/opt/wifihaven
+# update.sh, not a bare `docker compose pull/up`: it sources compose.env, so
+# the metrics and operator-prod overlays are pulled and kept up too, and it
+# refreshes the compose files from main before pulling (#3024).
+ExecStart=/usr/bin/env bash ./update.sh

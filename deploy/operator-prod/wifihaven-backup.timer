@@ -1,0 +1,13 @@
+[Unit]
+Description=WifiHaven hosted prod: nightly Postgres backup (#3024)
+
+# 03:30 local, nightly; backup.sh adds a restore check on Sundays. Persistent
+# catches up a run missed while the box was off.
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=10min
+Persistent=true
+Unit=wifihaven-backup.service
+
+[Install]
+WantedBy=timers.target

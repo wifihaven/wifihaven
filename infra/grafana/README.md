@@ -175,7 +175,7 @@ Deploys run from the `master-grafana.yml` pipeline on push to `main` (see
 [In the CD pipeline](#in-the-cd-pipeline) above). Its `paths:` filter is
 scoped to `deploy/grafana/**` and `infra/grafana/**`, so a dashboard or
 Terraform change triggers the pipeline — and nothing else does.
-Authentication comes from four GitHub Actions secrets set out-of-band (never
+Authentication comes from six GitHub Actions secrets set out-of-band (never
 committed):
 
 ```sh
@@ -183,6 +183,8 @@ gh secret set GRAFANA_URL            -R wifihaven/wifihaven --body 'https://wifi
 gh secret set GRAFANA_AUTH           -R wifihaven/wifihaven --body '<service-account token>'
 gh secret set TF_API_TOKEN           -R wifihaven/wifihaven --body '<HCP user/team token>'
 gh secret set GRAFANA_OPERATOR_EMAIL -R wifihaven/wifihaven --body '<operator email>'
+gh secret set GRAFANA_SM_URL         -R wifihaven/wifihaven --body '<Synthetic Monitoring API URL>'
+gh secret set GRAFANA_SM_ACCESS_TOKEN -R wifihaven/wifihaven --body '<Synthetic Monitoring access token>'
 ```
 
 | Secret | Purpose |
@@ -191,8 +193,9 @@ gh secret set GRAFANA_OPERATOR_EMAIL -R wifihaven/wifihaven --body '<operator em
 | `GRAFANA_AUTH` | Grafana service-account token with dashboard (and alert) write scope. |
 | `TF_API_TOKEN` | HCP Terraform state-backend auth (`app.terraform.io` → Account settings → Tokens). |
 | `GRAFANA_OPERATOR_EMAIL` | Address every alert contact point delivers to (#1403). Fed as `TF_VAR_operator_email`; never committed. |
+| `GRAFANA_SM_URL` / `GRAFANA_SM_ACCESS_TOKEN` | Synthetic Monitoring API for the external prod `/api/health` check behind alert C8 (#3024, `synthetic-monitoring.tf`). From Grafana Cloud → Testing & synthetics → Synthetics → Config. Once the first four are set, missing SM secrets **fail** the deploy rather than skip it. |
 
-Until all four are set, the deploy job is a no-op gate. The PR acceptance bar
+Until the first four are set, the deploy job is a no-op gate. The PR acceptance bar
 is `terraform fmt`/`validate`-clean config plus `actionlint`-clean workflows,
 not a live deploy.
 

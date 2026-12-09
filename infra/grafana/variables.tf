@@ -27,3 +27,20 @@ variable "prometheus_datasource_uid" {
   default     = "grafanacloud-prom"
   description = "UID of the Prometheus datasource the alert rules query. Unlike the dashboards (which use a templated $${datasource} resolved at view time), Grafana managed alert rules must reference a concrete datasource UID. Defaults to grafanacloud-prom, the UID of the built-in Grafana Cloud hosted Prometheus. Override (TF_VAR_prometheus_datasource_uid) only for a self-hosted stack whose datasource UID differs. Not a secret. See docs/design/alerting.md §3."
 }
+
+variable "sm_url" {
+  type        = string
+  description = "Synthetic Monitoring API URL for this stack (Grafana Cloud → Testing & synthetics → Synthetics → Config). Fed from the GRAFANA_SM_URL secret in CD (#3024)."
+}
+
+variable "sm_access_token" {
+  type        = string
+  sensitive   = true
+  description = "Synthetic Monitoring access token for this stack (same Config page). Fed from the GRAFANA_SM_ACCESS_TOKEN secret in CD; never committed (#3024)."
+}
+
+variable "sm_probe_names" {
+  type        = list(string)
+  default     = ["Oregon", "NorthVirginia", "London"]
+  description = "Public Synthetic Monitoring probes that run the prod /api/health check (#3024). If a name is wrong the plan fails and lists the valid names."
+}

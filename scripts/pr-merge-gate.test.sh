@@ -32,6 +32,14 @@ expect_eq "wrangler" "prod-config: web/wrangler.staging.toml" "$(classify web/wr
 expect_eq "entrypoint" "prod-config: docker/entrypoint.sh" "$(classify docker/entrypoint.sh)"
 expect_eq "CD workflow" "prod-config: .github/workflows/master-api-ui.yml" \
   "$(classify .github/workflows/master-api-ui.yml)"
+# #3024: the operator's home-server prod box pulls these from main every 5 min,
+# with no staging gate in between, so they are prod deploy config.
+expect_eq "prod compose" "prod-config: deploy/docker-compose.prod.yml" \
+  "$(classify deploy/docker-compose.prod.yml)"
+expect_eq "operator-prod overlay" "prod-config: deploy/docker-compose.operator-prod.yml" \
+  "$(classify deploy/docker-compose.operator-prod.yml)"
+expect_eq "update script" "prod-config: deploy/scripts/update.sh" \
+  "$(classify deploy/scripts/update.sh)"
 expect_eq "gate itself" "merge-policy: scripts/pr-merge-gate.sh" "$(classify scripts/pr-merge-gate.sh)"
 expect_eq "review command" "merge-policy: .claude/commands/pr-review.md" "$(classify .claude/commands/pr-review.md)"
 expect_eq "canonical doc" "merge-policy: docs/pr-review-checklist.md" "$(classify docs/pr-review-checklist.md)"

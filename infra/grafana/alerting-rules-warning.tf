@@ -1,9 +1,10 @@
-# Warning (notify, look-today) alert rules — W1–W5, W9, W10, W14–W20
+# Warning (notify, look-today) alert rules — W1–W5, W9, W10, W14–W22
 # (W1–W5: #1405, parent #1381. W9: #2553. W10: #2646.
 #  W14: #2646 follow-up, W10's absence arm.
 #  W15: #2736, the ws-cutover safety net — read its block before touching it.
 #  W16: #2785. W17: #2843, device assignment drift. W18–W19: #2936, weekly-budget settling.
-#  W20: #2978, a bundled blocklist's upstream is permanently gone.)
+#  W20: #2978, a bundled blocklist's upstream is permanently gone.
+#  W21–W22: #3024, home-server prod backup / restore-check staleness.)
 # Implements docs/design/alerting.md §7.2.
 #
 # Every expression is grounded in a series emitted today (§2 "alert only on
@@ -625,6 +626,36 @@ locals {
       for      = "5m"
       paused   = false
       summary  = "Blocklist {{ $labels.blocklist_id }} cannot be refreshed: its upstream URL answers with a 4xx (404/410/401/403), so the API is serving the rows it seeded earlier and will keep doing so. This is a configuration problem, not a flaky network: the source was retired or now requires credentials. FIRST: grep the API log (Loki: {service=\"wifihaven-api\", env=\"production\"} |= \"failed to fetch bundled blocklist\") for the URL and status, then check that URL with curl. The URL lives in api/resources/blocklists/<blocklist_id>.yml. Dashboard: enforcement, 'Bundled blocklist fetches by outcome (#2978)'."
+    }
+
+    # W21 (#3024) — the nightly off-box prod Postgres backup has stopped landing.
+    # deploy/operator-prod/backup.sh writes this textfile gauge only after the
+    # dump is uploaded to R2 and listed there; Alloy on the home server ships it.
+    # 30h = one missed nightly run plus slack for the 10-minute randomized delay.
+    # No-data (before cutover, while env="home", or before the first backup)
+    # stays OK; the external uptime check C8 covers the box being down.
+    w21 = {
+      title    = "W21 Prod backup is stale"
+      expr     = "time() - max(wifihaven_backup_last_success_timestamp_seconds{env=\"prod\"})"
+      window_s = 300
+      gt       = 108000
+      for      = "10m"
+      paused   = false
+      summary  = "No prod Postgres dump has reached the R2 bucket in over 30 hours (#3024). The off-box copy is the only recovery path for the home-server DB. FIRST: on the server, `systemctl status wifihaven-backup.service` and `journalctl -u wifihaven-backup.service -n 100`. Common causes: R2 token expired or revoked, .env missing a WIFIHAVEN_BACKUP_* key (backup.sh lists them), disk full under /var/tmp, Postgres down. Dashboard: API health, 'Prod backup age'."
+    }
+
+    # W22 (#3024) — the weekly restore check has stopped passing. backup.sh
+    # records the backup success BEFORE the Sunday restore check, so a dump that
+    # uploads but won't restore keeps W21 quiet; this catches it. 8 days = one
+    # missed weekly check plus a day of slack.
+    w22 = {
+      title    = "W22 Prod restore check is stale"
+      expr     = "time() - max(wifihaven_backup_last_restore_check_success_timestamp_seconds{env=\"prod\"})"
+      window_s = 300
+      gt       = 691200
+      for      = "10m"
+      paused   = false
+      summary  = "No prod dump has been restored successfully into a scratch DB in over 8 days (#3024). Backups may still be landing (W21 is about uploads only), but nobody has proved they restore. FIRST: on the server, `journalctl -u wifihaven-backup.service --since -8d | grep -i restore` for the failing Sunday run; then run `./backup.sh --restore-check` by hand. A Flyway-head mismatch means the dump came from a different DB or the restore stopped early. Dashboard: API health, 'Prod backup age'."
     }
   }
 }
