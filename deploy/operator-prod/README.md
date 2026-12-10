@@ -97,11 +97,12 @@ from the dev stack (compose project `wifihaven`).
    On the client:
 
    ```
-   Host ssh.wifihaven.net
+   Host ssh.wifihaven.net ssh.brenn.app
      ProxyCommand cloudflared access ssh --hostname %h
    ```
 
-   `ssh <user>@ssh.wifihaven.net` opens an Access login first; only the emails
+   `ssh <user>@ssh.wifihaven.net` (or `ssh.brenn.app`, the same server and
+   Access app) opens an Access login first; only the emails
    in `ssh_access_emails` get through.
 
 7. **Metrics.** Fill the `GRAFANA_CLOUD_PROM_*` keys in `.env` (same values as

@@ -8,7 +8,8 @@
 #   api-home.wifihaven.net  → the same API, a test hostname for cutover step 2/3
 #                             (stand up + soak the home stack before DNS moves)
 #   ssh.wifihaven.net       → sshd on the server, behind a Cloudflare Access app
-#                             that admits only var.ssh_access_emails
+#   ssh.brenn.app           → the same sshd and the same Access app; the app
+#                             admits only var.ssh_access_emails
 #
 # The tunnel is *remotely managed*: the ingress rules below live in Cloudflare
 # (config_src = "cloudflare"), so the server only needs the tunnel token and
@@ -38,11 +39,27 @@ resource "cloudflare_zero_trust_tunnel_cloudflared" "home" {
 
 locals {
   api_origin = "http://localhost:${var.api_origin_port}"
+
+  # Every hostname that reaches sshd. Single source for the ingress rules and
+  # the Access app's destinations, so a hostname can never be routed to sshd
+  # without Access in front of it.
+  ssh_hostnames = ["ssh.wifihaven.net", "ssh.${data.cloudflare_zone.brenn.name}"]
+}
+
+# brenn.app, the operator's family domain, lives in the same Cloudflare
+# account. Looked up by name so no second zone id is hand-copied; the CI
+# token needs Zone Read + DNS Edit on this zone too (README.md).
+data "cloudflare_zone" "brenn" {
+  account_id = var.account_id
+  name       = "brenn.app"
 }
 
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "home" {
   account_id = var.account_id
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.home.id
+
+  # The SSH ingress must never go live before Access covers it.
+  depends_on = [cloudflare_zero_trust_access_application.ssh]
 
   config {
     # Prod API. Routed in the tunnel from day one; it only receives traffic
@@ -61,9 +78,12 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "home" {
     # Remote SSH. Clients connect with
     #   ProxyCommand cloudflared access ssh --hostname %h
     # and must pass the Access app below first. sshd stays key-only.
-    ingress_rule {
-      hostname = "ssh.wifihaven.net"
-      service  = "ssh://localhost:22"
+    dynamic "ingress_rule" {
+      for_each = local.ssh_hostnames
+      content {
+        hostname = ingress_rule.value
+        service  = "ssh://localhost:22"
+      }
     }
 
     # Required catch-all: anything else that reaches the tunnel gets a 404.
@@ -98,11 +118,31 @@ resource "cloudflare_record" "ssh" {
   comment = "Cloudflare Tunnel wifihaven-home — SSH behind Access (#3024)"
 }
 
+resource "cloudflare_record" "ssh_brenn" {
+  zone_id = data.cloudflare_zone.brenn.id
+  name    = "ssh"
+  type    = "CNAME"
+  content = cloudflare_zero_trust_tunnel_cloudflared.home.cname
+  proxied = true
+  ttl     = 1
+  comment = "Cloudflare Tunnel wifihaven-home — SSH behind Access (#3024)"
+
+  # Publish the hostname only once Access covers it.
+  depends_on = [cloudflare_zero_trust_access_application.ssh]
+}
+
 # ── Access: only the operator reaches SSH ───────────────────────────────────
 # Without this app, anyone could open a TCP stream to sshd through the tunnel.
 # With it, cloudflared on the client must first complete an Access login as one
-# of var.ssh_access_emails (one-time PIN to that inbox unless another identity
-# provider is configured in Zero Trust).
+# of var.ssh_access_emails.
+#
+# Login methods are NOT managed here. They are account-wide in Zero Trust and
+# shared with the operator's other Access apps (kdef, lutron-control), and
+# the Google login is created once, outside this repo. The app below sets no
+# allowed_idps, so it offers every login method on the account (one-time PIN,
+# Google once it exists). The policy decides who gets in, whichever method
+# proves the address. Keep the one-time PIN enabled in the dash: it is the
+# break-glass login for an allowed address that has no Google account.
 
 resource "cloudflare_zero_trust_access_policy" "ssh_operator" {
   account_id = var.account_id
@@ -117,10 +157,17 @@ resource "cloudflare_zero_trust_access_policy" "ssh_operator" {
 resource "cloudflare_zero_trust_access_application" "ssh" {
   account_id       = var.account_id
   name             = "wifihaven SSH (#3024)"
-  domain           = "ssh.wifihaven.net"
   type             = "self_hosted"
   session_duration = "24h"
   policies         = [cloudflare_zero_trust_access_policy.ssh_operator.id]
+
+  dynamic "destinations" {
+    for_each = local.ssh_hostnames
+    content {
+      type = "public"
+      uri  = destinations.value
+    }
+  }
 
   # cloudflared opens a browser for the login; there's no app-launcher tile to
   # show.
@@ -137,3 +184,4 @@ output "home_tunnel_token" {
   value       = cloudflare_zero_trust_tunnel_cloudflared.home.tunnel_token
   sensitive   = true
 }
+
