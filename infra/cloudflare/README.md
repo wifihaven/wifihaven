@@ -36,12 +36,10 @@ Declarative config for everything Cloudflare-side (#613):
   `SSH_ACCESS_EMAILS` repo secret (comma-separated emails) and the apply fails
   if it is missing. For a local plan, export
   `TF_VAR_ssh_access_emails='["you@example.com"]'`.
-  The login page offers the one-time PIN and Google. The Google OAuth client
-  (Google Cloud console → APIs & Services → Credentials → OAuth client ID,
-  type Web application, authorized redirect URI
-  `https://<team-name>.cloudflareaccess.com/cdn-cgi/access/callback`) is
-  passed from the `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`
-  repo secrets; the apply fails if either is missing. `api.wifihaven.net`
+  Login methods (one-time PIN, Google) are account-wide and not managed
+  here: they are shared with the operator's other Access apps and the Google
+  login is created once outside this repo. The SSH app offers whatever the
+  account has. Keep the one-time PIN enabled as the break-glass login. `api.wifihaven.net`
   follows `api_prod_origin`: `"render"` (today) or `"tunnel"` (the cutover flip).
   The tunnel secret is generated here, so the HCP state now holds a secret;
   `terraform output -raw home_tunnel_token` gives the connector token for the

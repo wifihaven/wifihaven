@@ -49,33 +49,11 @@ variable "api_origin_port" {
 
 variable "ssh_access_emails" {
   type        = list(string)
-  description = "Emails the Cloudflare Access app on ssh.wifihaven.net and ssh.brenn.app admits (#3024). Everyone else is refused before reaching sshd. Never committed: CI sets TF_VAR_ssh_access_emails from the SSH_ACCESS_EMAILS secret; no default, so a missing value fails the apply."
+  description = "Emails the Cloudflare Access app on ssh.wifihaven.net and ssh.brenn.app admits (#3024). Everyone else is refused before reaching sshd. Not in terraform.tfvars (it was until #3036 and is still in git history): CI sets TF_VAR_ssh_access_emails from the SSH_ACCESS_EMAILS secret; no default, so a missing value fails the apply."
   sensitive   = true
 
   validation {
     condition     = length(var.ssh_access_emails) > 0
     error_message = "ssh_access_emails must list at least one email, or nobody can SSH in."
-  }
-}
-
-variable "google_oauth_client_id" {
-  type        = string
-  description = "Google OAuth client ID for the Zero Trust Google login (#3024). From the GOOGLE_OAUTH_CLIENT_ID repo secret via TF_VAR_; no default, so a missing value fails the apply."
-  sensitive   = true
-
-  validation {
-    condition     = length(trimspace(var.google_oauth_client_id)) > 0
-    error_message = "google_oauth_client_id must be set (GOOGLE_OAUTH_CLIENT_ID secret)."
-  }
-}
-
-variable "google_oauth_client_secret" {
-  type        = string
-  description = "Google OAuth client secret for the Zero Trust Google login (#3024). From the GOOGLE_OAUTH_CLIENT_SECRET repo secret via TF_VAR_; no default."
-  sensitive   = true
-
-  validation {
-    condition     = length(trimspace(var.google_oauth_client_secret)) > 0
-    error_message = "google_oauth_client_secret must be set (GOOGLE_OAUTH_CLIENT_SECRET secret)."
   }
 }

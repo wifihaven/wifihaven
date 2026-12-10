@@ -134,8 +134,15 @@ resource "cloudflare_record" "ssh_brenn" {
 # ── Access: only the operator reaches SSH ───────────────────────────────────
 # Without this app, anyone could open a TCP stream to sshd through the tunnel.
 # With it, cloudflared on the client must first complete an Access login as one
-# of var.ssh_access_emails (one-time PIN to that inbox unless another identity
-# provider is configured in Zero Trust).
+# of var.ssh_access_emails.
+#
+# Login methods are NOT managed here. They are account-wide in Zero Trust and
+# shared with the operator's other Access apps (kdef, lutron-control), and
+# the Google login is created once, outside this repo. The app below sets no
+# allowed_idps, so it offers every login method on the account (one-time PIN,
+# Google once it exists). The policy decides who gets in, whichever method
+# proves the address. Keep the one-time PIN enabled in the dash: it is the
+# break-glass login for an allowed address that has no Google account.
 
 resource "cloudflare_zero_trust_access_policy" "ssh_operator" {
   account_id = var.account_id
@@ -178,23 +185,3 @@ output "home_tunnel_token" {
   sensitive   = true
 }
 
-# ── Google login for Access (#3024) ─────────────────────────────────────────
-# Adds "Sign in with Google" next to the one-time PIN on the SSH login page.
-# The Access app sets no allowed_idps, so every login method on the account is
-# offered; the policy above still admits only var.ssh_access_emails, whichever
-# method proves the address.
-#
-# The OAuth client lives in Google Cloud (Web application, authorized redirect
-# URI https://<team-name>.cloudflareaccess.com/cdn-cgi/access/callback). Its id
-# and secret come from the GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET
-# repo secrets via TF_VAR_ (master-cloudflare.yml), never from git.
-resource "cloudflare_zero_trust_access_identity_provider" "google" {
-  account_id = var.account_id
-  name       = "Google"
-  type       = "google"
-
-  config {
-    client_id     = var.google_oauth_client_id
-    client_secret = var.google_oauth_client_secret
-  }
-}

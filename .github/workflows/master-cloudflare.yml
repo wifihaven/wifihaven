@@ -120,16 +120,9 @@ jobs:
           # emails. Required — an apply without it would fail anyway, so fail
           # here with a clear message (no-dark-by-default).
           SSH_ACCESS_EMAILS: ${{ secrets.SSH_ACCESS_EMAILS }}
-          # Google login for Zero Trust Access (#3024). Required as well.
-          TF_VAR_google_oauth_client_id: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
-          TF_VAR_google_oauth_client_secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
         run: |
-          missing=()
-          [ -n "${SSH_ACCESS_EMAILS//[[:space:],]/}" ] || missing+=(SSH_ACCESS_EMAILS)
-          [ -n "$TF_VAR_google_oauth_client_id" ] || missing+=(GOOGLE_OAUTH_CLIENT_ID)
-          [ -n "$TF_VAR_google_oauth_client_secret" ] || missing+=(GOOGLE_OAUTH_CLIENT_SECRET)
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error title=Cloudflare secrets missing::Set these repo secrets: ${missing[*]}. See infra/cloudflare/README.md (#3024)."
+          if [ -z "${SSH_ACCESS_EMAILS//[[:space:],]/}" ]; then
+            echo "::error title=SSH_ACCESS_EMAILS missing::Set the SSH_ACCESS_EMAILS repo secret (comma-separated emails allowed through the SSH Access app). See infra/cloudflare/README.md (#3024)."
             exit 1
           fi
           # Mask each address too: GitHub only masks the whole secret string.
