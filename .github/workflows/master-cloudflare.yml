@@ -115,7 +115,21 @@ jobs:
           # Break-glass -replace targets (workflow_dispatch only; empty on push).
           # See the workflow_dispatch input comment above and #2350.
           REPLACE_TARGETS: ${{ github.event.inputs.replace_targets }}
+          # Access allow-list for the home-server SSH app (#3024). Personal
+          # data, so a secret instead of terraform.tfvars: comma-separated
+          # emails. Required — an apply without it would fail anyway, so fail
+          # here with a clear message (no-dark-by-default).
+          SSH_ACCESS_EMAILS: ${{ secrets.SSH_ACCESS_EMAILS }}
         run: |
+          if [ -z "${SSH_ACCESS_EMAILS//[[:space:],]/}" ]; then
+            echo "::error title=SSH_ACCESS_EMAILS missing::Set the SSH_ACCESS_EMAILS repo secret (comma-separated emails allowed through the SSH Access app). See infra/cloudflare/README.md (#3024)."
+            exit 1
+          fi
+          # Mask each address too: GitHub only masks the whole secret string.
+          TF_VAR_ssh_access_emails=$(jq -cn --arg s "$SSH_ACCESS_EMAILS" \
+            '$s | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')
+          for e in $(jq -r '.[]' <<<"$TF_VAR_ssh_access_emails"); do echo "::add-mask::$e"; done
+          export TF_VAR_ssh_access_emails
           terraform init -input=false
           # Build any operator-supplied -replace flags. Empty (the default, and
           # always on push) => command byte-identical to the normal apply.

@@ -32,7 +32,10 @@ Declarative config for everything Cloudflare-side (#613):
   `http://localhost:<api_origin_port>`, `ssh.wifihaven.net` and `ssh.brenn.app` → `ssh://localhost:22`), the
   proxied `api-home` / `ssh` CNAMEs (the `ssh` one in both zones), and one
   Cloudflare Access app covering both SSH hostnames that admits only
-  `ssh_access_emails`. `api.wifihaven.net`
+  `ssh_access_emails`. That list is not in git: CI reads it from the
+  `SSH_ACCESS_EMAILS` repo secret (comma-separated emails) and the apply fails
+  if it is missing. For a local plan, export
+  `TF_VAR_ssh_access_emails='["you@example.com"]'`. `api.wifihaven.net`
   follows `api_prod_origin`: `"render"` (today) or `"tunnel"` (the cutover flip).
   The tunnel secret is generated here, so the HCP state now holds a secret;
   `terraform output -raw home_tunnel_token` gives the connector token for the

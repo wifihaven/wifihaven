@@ -8,8 +8,8 @@
 #   api-home.wifihaven.net  → the same API, a test hostname for cutover step 2/3
 #                             (stand up + soak the home stack before DNS moves)
 #   ssh.wifihaven.net       → sshd on the server, behind a Cloudflare Access app
-#   ssh.brenn.app           → that admits only var.ssh_access_emails (both
-#                             hostnames, one app, one allow-list)
+#   ssh.brenn.app           → the same sshd and the same Access app; the app
+#                             admits only var.ssh_access_emails
 #
 # The tunnel is *remotely managed*: the ingress rules below live in Cloudflare
 # (config_src = "cloudflare"), so the server only needs the tunnel token and

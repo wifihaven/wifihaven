@@ -49,7 +49,8 @@ variable "api_origin_port" {
 
 variable "ssh_access_emails" {
   type        = list(string)
-  description = "Emails the Cloudflare Access app on ssh.wifihaven.net and ssh.brenn.app admits (#3024). Everyone else is refused before reaching sshd."
+  description = "Emails the Cloudflare Access app on ssh.wifihaven.net and ssh.brenn.app admits (#3024). Everyone else is refused before reaching sshd. Never committed: CI sets TF_VAR_ssh_access_emails from the SSH_ACCESS_EMAILS secret; no default, so a missing value fails the apply."
+  sensitive   = true
 
   validation {
     condition     = length(var.ssh_access_emails) > 0
