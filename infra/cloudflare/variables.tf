@@ -57,3 +57,25 @@ variable "ssh_access_emails" {
     error_message = "ssh_access_emails must list at least one email, or nobody can SSH in."
   }
 }
+
+variable "google_oauth_client_id" {
+  type        = string
+  description = "Google OAuth client ID for the Zero Trust Google login (#3024). From the GOOGLE_OAUTH_CLIENT_ID repo secret via TF_VAR_; no default, so a missing value fails the apply."
+  sensitive   = true
+
+  validation {
+    condition     = length(trimspace(var.google_oauth_client_id)) > 0
+    error_message = "google_oauth_client_id must be set (GOOGLE_OAUTH_CLIENT_ID secret)."
+  }
+}
+
+variable "google_oauth_client_secret" {
+  type        = string
+  description = "Google OAuth client secret for the Zero Trust Google login (#3024). From the GOOGLE_OAUTH_CLIENT_SECRET repo secret via TF_VAR_; no default."
+  sensitive   = true
+
+  validation {
+    condition     = length(trimspace(var.google_oauth_client_secret)) > 0
+    error_message = "google_oauth_client_secret must be set (GOOGLE_OAUTH_CLIENT_SECRET secret)."
+  }
+}

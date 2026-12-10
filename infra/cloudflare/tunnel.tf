@@ -177,3 +177,24 @@ output "home_tunnel_token" {
   value       = cloudflare_zero_trust_tunnel_cloudflared.home.tunnel_token
   sensitive   = true
 }
+
+# ── Google login for Access (#3024) ─────────────────────────────────────────
+# Adds "Sign in with Google" next to the one-time PIN on the SSH login page.
+# The Access app sets no allowed_idps, so every login method on the account is
+# offered; the policy above still admits only var.ssh_access_emails, whichever
+# method proves the address.
+#
+# The OAuth client lives in Google Cloud (Web application, authorized redirect
+# URI https://<team-name>.cloudflareaccess.com/cdn-cgi/access/callback). Its id
+# and secret come from the GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET
+# repo secrets via TF_VAR_ (master-cloudflare.yml), never from git.
+resource "cloudflare_zero_trust_access_identity_provider" "google" {
+  account_id = var.account_id
+  name       = "Google"
+  type       = "google"
+
+  config {
+    client_id     = var.google_oauth_client_id
+    client_secret = var.google_oauth_client_secret
+  }
+}

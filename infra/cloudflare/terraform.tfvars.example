@@ -17,3 +17,6 @@ api_staging_cname_target = "<from Render → wifihaven-api-staging → Settings 
 # ssh_access_emails: do not commit. Export it instead, e.g.
 #   export TF_VAR_ssh_access_emails='["you@example.com"]'
 # CI reads it from the SSH_ACCESS_EMAILS repo secret.
+# google_oauth_client_id / google_oauth_client_secret: do not commit either.
+#   export TF_VAR_google_oauth_client_id=... TF_VAR_google_oauth_client_secret=...
+# CI reads them from the GOOGLE_OAUTH_CLIENT_ID / _SECRET repo secrets.
