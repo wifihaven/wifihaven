@@ -41,12 +41,6 @@ variable "api_prod_origin" {
   }
 }
 
-variable "api_origin_port" {
-  type        = number
-  description = "Host port the prod API listens on (loopback) on the operator's server; cloudflared forwards api / api-home here (#3024). Must match WIFIHAVEN_API_PORT in the server's .env (deploy/operator-prod/env.example). Not 8080: the dev stack on the same box already uses it."
-  default     = 8081
-}
-
 variable "ssh_access_emails" {
   type        = list(string)
   description = "Emails the Cloudflare Access app on ssh.wifihaven.net and ssh.brenn.app admits (#3024). Everyone else is refused before reaching sshd. Not in terraform.tfvars (it was until #3036 and is still in git history): CI sets TF_VAR_ssh_access_emails from the SSH_ACCESS_EMAILS secret; no default, so a missing value fails the apply."

@@ -8,14 +8,17 @@ Prod (`api.wifihaven.net`) moves off Render onto the operator's server
 | `docker-compose.operator-prod.yml` | `deploy/` | Overlay: own compose project (`wifihaven-prod`), full prod env via `env_file`, Postgres memory/WAL tuning for a box shared with Plex. |
 | `env.example` | this dir | The prod `.env`, mirroring `wifihaven-api-prod` in `render.yaml`. |
 | `wifihaven-update.timer` + drop-in | `deploy/systemd/` | Pulls `:latest` every 5 min on this box (`WIFIHAVEN_UPDATE_INTERVAL`); customer installs stay daily. |
-| Tunnel, DNS, SSH Access app | `infra/cloudflare/tunnel.tf` | `api` / `api-home` / `ssh` hostnames into the box with no inbound ports. Applied by CI on merge. |
+| Tunnels, DNS, SSH Access app | `infra/cloudflare/tunnel.tf` | `api` / `api-home` (tunnel `wifihaven-home`) and `ssh` (tunnel `home-ssh`) into the box with no inbound ports. Applied by CI on merge. |
+| cloudflared (API) | `docker-compose.operator-prod.yml` | Connector for `wifihaven-home`, inside the stack, reaching `http://api:8080`. |
+| cloudflared (SSH) | host systemd | Connector for `home-ssh`. |
 | Alloy | `docker-compose.operator-prod.yml` | Ships the API's metrics (and the backup metrics) to Grafana Cloud with `env=$WIFIHAVEN_METRICS_ENV_LABEL`. |
 | `backup.sh` + `wifihaven-backup.timer` | this dir | Nightly `pg_dump` to the R2 bucket in `infra/cloudflare/backups.tf`; restore check on Sundays. Alerts W21 (backup) and W22 (restore check) if either goes stale. `update.sh` does not refresh these, so re-download them after a change on `main`. |
 | External uptime check | `infra/grafana/synthetic-monitoring.tf` | Grafana probes hit `api.wifihaven.net/api/health` from outside the box; alert C8 pages. |
 | CD prod job | `master-api-ui.yml` `deploy-prod` | Follows `api_prod_origin`, then waits for `/api/version` to serve the merged sha. |
 
-cloudflared runs on the **host** under systemd, not in the compose stack, so the
-SSH route still works when Docker or the stack is down.
+The API tunnel's connector runs **in the compose stack**, so it ships and
+restarts with the API. The SSH tunnel's connector runs on the **host** under
+systemd, so the SSH route still works when Docker or the stack is down.
 
 Staging stays on Render (CD's gates run there). `:latest` is only promoted after
 staging passes (`retag-latest` in `master-api-ui.yml`), so this box only ever
@@ -49,7 +52,10 @@ from the dev stack (compose project `wifihaven`).
 
 2. **Fill in `.env`.** Copy the secrets marked in it from the Render dashboard
    (`wifihaven-api-prod` → Environment). Keep `WIFIHAVEN_JWT_SECRET` identical,
-   or every session and router token is invalidated.
+   or every session and router token is invalidated. Set
+   `CLOUDFLARE_TUNNEL_TOKEN` now too (step 5 says where it comes from): every
+   compose command that uses the operator overlay, including step 3, refuses
+   to run without it.
 
 3. **Restore the DB before the API first boots** (Flyway runs on API start).
 
@@ -77,21 +83,45 @@ from the dev stack (compose project `wifihaven`).
    If the dev stack on this box also has a `wifihaven-update` unit, retire it
    first; there is one unit name per host.
 
-5. **cloudflared on the host.** Install from Cloudflare's package repo
-   (https://pkg.cloudflare.com) so `apt upgrade` keeps it current. Then, on a
-   machine with the R2 state credentials (see `infra/cloudflare/README.md`):
+5. **Two tunnel connectors.** Get both tokens from Zero Trust → Networks →
+   Tunnels (or `terraform output -raw <name>` in `infra/cloudflare` with the R2
+   state credentials). Both are secrets: they live only in the Terraform state
+   (R2) and on the server.
 
-   ```sh
-   cd infra/cloudflare && terraform output -raw home_tunnel_token
-   ```
+   - **API tunnel `wifihaven-home`, in Docker.** Put its token
+     (`home_tunnel_token`) in `.env` as `CLOUDFLARE_TUNNEL_TOKEN` (step 2). The
+     `cloudflared` service in the operator overlay runs it and reaches the API
+     at `http://api:8080` on the compose network; `./start.sh` refuses to
+     start the stack without it.
+   - **SSH tunnel `home-ssh`, on the host.** Install cloudflared from
+     Cloudflare's package repo (https://pkg.cloudflare.com) so `apt upgrade`
+     keeps it current, then run it as a systemd service with its token
+     (`home_ssh_tunnel_token`):
 
-   and on the server:
+     ```sh
+     sudo cloudflared service install <home-ssh token>
+     ```
 
-   ```sh
-   sudo cloudflared service install <token>
-   ```
+     It stays outside Docker on purpose: it is the way in when the stack or
+     Docker is broken.
 
-   The token is a secret. It lives only in the Terraform state (R2) and on the server.
+   If a host cloudflared service was installed earlier with the
+   `wifihaven-home` token, run `sudo cloudflared service uninstall` first:
+   otherwise it becomes a second API connector that can't resolve `api:8080`,
+   and it blocks installing the `home-ssh` service.
+
+   **Bring-up step for `wifihaven-home`:** after it first runs here, re-rotate
+   its token through Terraform ([#3042](https://github.com/wifihaven/wifihaven/issues/3042),
+   also a cutover gate below). Until then the dash token is the live one.
+
+   **The dash token is authoritative.** "Refresh token" in Zero Trust rotates a
+   tunnel's secret on Cloudflare's side; Terraform can't read the secret back,
+   so `terraform output` then still prints the old, dead token and plans show
+   no drift. After a dash rotation, take the token from the dash. To rotate
+   through Terraform instead, run Master Cloudflare CD by hand with
+   `replace_targets` = `random_id.home_tunnel_secret` (or
+   `random_id.home_ssh_tunnel_secret`): that recreates the tunnel with a new
+   secret and the DNS records follow it.
 
 6. **SSH through Access.** Keep sshd key-only (`PasswordAuthentication no`).
    On the client:
@@ -224,6 +254,7 @@ says how to confirm it.
 | External uptime check is live | Grafana → Synthetics shows `wifihaven-prod-api-health` passing (still against Render), and alert C8 exists and is OK. |
 | CD confirms the served sha | The last `Master API/UI CD` run's `Deploy production` job ended with "Production is serving the just-deployed build". |
 | Router + webhooks through the tunnel | ws push/apply from the test router on `api-home`, a Stripe test webhook, and the client-IP check above. |
+| API tunnel token matches Terraform ([#3042](https://github.com/wifihaven/wifihaven/issues/3042)) | Once `wifihaven-home` is running in the stack: run Master Cloudflare CD by hand with `replace_targets` = `random_id.home_tunnel_secret`, put the new `terraform output -raw home_tunnel_token` in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`, restart `cloudflared`, and `api-home.wifihaven.net/api/health` answers. (The Dec 2026 token was refreshed in the dash after it leaked, so Terraform's copy is stale until this runs.) |
 
 ## Cut over
 

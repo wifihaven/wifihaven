@@ -27,9 +27,11 @@ Declarative config for everything Cloudflare-side (#613):
   cannot complete it). support@ and press@ were routed to Plain and the press
   Email Worker until #2959 removed them; they no longer receive mail.
 
-- **Home-server prod tunnel** (#3024, `tunnel.tf`): the remotely managed
-  Cloudflare Tunnel `wifihaven-home`, its ingress (`api`, `api-home` →
-  `http://localhost:<api_origin_port>`, `ssh.wifihaven.net` and `ssh.brenn.app` → `ssh://localhost:22`), the
+- **Home-server tunnels** (#3024, `tunnel.tf`): two remotely managed
+  Cloudflare Tunnels. `wifihaven-home` carries `api` and `api-home` to
+  `http://api:8080`; its connector runs in the prod compose stack. `home-ssh`
+  carries `ssh.wifihaven.net` and `ssh.brenn.app` to `ssh://localhost:22`; its
+  connector runs on the host, so SSH survives the stack being down. Also the
   proxied `api-home` / `ssh` CNAMEs (the `ssh` one in both zones), and one
   Cloudflare Access app covering both SSH hostnames that admits only
   `ssh_access_emails`. That list is not in git: CI reads it from the
@@ -41,9 +43,11 @@ Declarative config for everything Cloudflare-side (#613):
   login is created once outside this repo. The SSH app offers whatever the
   account has. Keep the one-time PIN enabled as the break-glass login. `api.wifihaven.net`
   follows `api_prod_origin`: `"render"` (today) or `"tunnel"` (the cutover flip).
-  The tunnel secret is generated here, so the state (in R2) now holds a secret;
-  `terraform output -raw home_tunnel_token` gives the connector token for the
-  server. Server side: [`deploy/operator-prod/README.md`](../../deploy/operator-prod/README.md).
+  The tunnel secrets are generated here, so the state (in R2) holds secrets;
+  `terraform output -raw home_tunnel_token` (API, for the stack's `.env`) and
+  `home_ssh_tunnel_token` (SSH, for the host service) give the connector
+  tokens, unless a tunnel's token was refreshed in the dash, which Terraform
+  can't see. Server side: [`deploy/operator-prod/README.md`](../../deploy/operator-prod/README.md).
   The CI token additionally needs `Account / Cloudflare Tunnel / Edit` and
   `Account / Access: Apps and Policies / Edit`, and Zero Trust must be set up
   on the account once (team name + the free plan) in the dash. Because

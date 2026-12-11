@@ -14,7 +14,7 @@ run() { printf '%s\n' "$1" > "$T/tfvars"; bash "$SCRIPT" "$T/tfvars" 2>"$T/err";
 
 [[ "$(run 'api_prod_origin = "render"')" == render ]] && pass "render" || fail "render"
 [[ "$(run 'api_prod_origin   =   "tunnel"   # cutover')" == tunnel ]] && pass "tunnel, spacing + comment" || fail "tunnel"
-[[ "$(run $'account_id = "x"\napi_prod_origin = "tunnel"\napi_origin_port = 8081')" == tunnel ]] \
+[[ "$(run $'account_id = "x"\napi_prod_origin = "tunnel"\nzone_id = "y"')" == tunnel ]] \
   && pass "picks the key among others" || fail "picks the key among others"
 [[ "$(run '# api_prod_origin = "tunnel"')" == "" ]] 2>/dev/null; rc=0; run '# api_prod_origin = "tunnel"' >/dev/null || rc=$?
 [[ $rc -ne 0 ]] && pass "commented-out key fails loud" || fail "commented-out key accepted"

@@ -13,7 +13,6 @@ api_staging_cname_target = "<from Render → wifihaven-api-staging → Settings 
 
 # #3024: home-server prod API via Cloudflare Tunnel.
 # api_prod_origin   = "render"   # or "tunnel" at cutover
-# api_origin_port   = 8081       # must match WIFIHAVEN_API_PORT on the server
 # ssh_access_emails: do not commit. Export it instead, e.g.
 #   export TF_VAR_ssh_access_emails='["you@example.com"]'
 # CI reads it from the SSH_ACCESS_EMAILS repo secret.

@@ -8,12 +8,13 @@
 # install.sh/compose.env + update.sh layer it automatically once compose.env
 # lists it; see deploy/operator-prod/README.md for the one-time setup.
 #
-# Traffic reaches the API only through cloudflared on the host (Cloudflare
-# Tunnel, managed in infra/cloudflare). Bind the API to loopback in .env
-# (WIFIHAVEN_API_BIND=127.0.0.1) so it is never exposed on the LAN, and pick a
+# Traffic reaches the API only through the cloudflared service below (Cloudflare
+# Tunnel wifihaven-home, managed in infra/cloudflare/tunnel.tf), over the
+# compose network. The host port is only for local checks: bind it to loopback
+# in .env (WIFIHAVEN_API_BIND=127.0.0.1) so it is never exposed on the LAN, on a
 # port that doesn't collide with the dev stack on the same box
-# (WIFIHAVEN_API_PORT=8081). That port must match `api_origin_port` in
-# infra/cloudflare/terraform.tfvars.
+# (WIFIHAVEN_API_PORT=8081). SSH uses a separate tunnel (home-ssh) whose
+# cloudflared runs on the host, so it survives this stack being down.
 
 # The dev stack on this box is compose project "wifihaven" (the install dir
 # name). A distinct project keeps prod's containers, network and pgdata volume
@@ -106,6 +107,25 @@ services:
       # No inbound role; keep Alloy's own HTTP server on loopback.
       - --server.http.listen-addr=127.0.0.1:12345
     mem_limit: 512m
+
+  # API tunnel connector (#3024). Cloudflare Tunnel wifihaven-home routes
+  # api.wifihaven.net / api-home.wifihaven.net to http://api:8080 on this
+  # compose network (ingress in infra/cloudflare/tunnel.tf, remotely managed,
+  # so only the token is needed here). Pinned like Alloy; bump by PR, and
+  # update.sh pulls it. No healthcheck gate on api: cloudflared answers 502
+  # until the API is up rather than failing to start.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.7
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN required (wifihaven-home tunnel token; terraform output -raw home_tunnel_token)}
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+    mem_limit: 256m
 
 volumes:
   alloydata:
