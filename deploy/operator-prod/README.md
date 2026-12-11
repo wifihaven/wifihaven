@@ -135,6 +135,23 @@ from the dev stack (compose project `wifihaven`).
    Access app) opens an Access login first; only the emails
    in `ssh_access_emails` get through.
 
+   On the LAN, connect to `plex.lan` directly. To make plain `ssh plex.lan`
+   fall back to the tunnel when you are away, put this **above** any other
+   `Host plex.lan` block:
+
+   ```
+   # Off the LAN, plex.lan doesn't answer on 22: go through the home-ssh tunnel.
+   Match host plex.lan !exec "nc -z -w 1 plex.lan 22 2>/dev/null"
+     HostName ssh.wifihaven.net
+     HostKeyAlias plex.lan
+     ProxyCommand cloudflared access ssh --hostname %h
+   ```
+
+   `%h` is the rewritten `HostName`, and `HostKeyAlias` keeps one
+   `known_hosts` entry for both paths. On macOS add `-G 1` to the `nc` call so
+   an unreachable address fails in a second instead of waiting for the TCP
+   timeout.
+
 7. **Metrics.** Fill the `GRAFANA_CLOUD_PROM_*` keys in `.env` (same values as
    the Render `wifihaven-alloy` worker) and leave
    `WIFIHAVEN_METRICS_ENV_LABEL=home`. `./start.sh` then runs Alloy too; compose
