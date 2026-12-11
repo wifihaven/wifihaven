@@ -63,10 +63,10 @@ so a create against empty state either 409s or duplicates. The state holds
 resource IDs but no secrets.
 
 Until Dec 2026 the state was on HCP Terraform. HCP had a security incident and
-then stayed unreachable, so the state was rebuilt in R2: `imports.tf` adopts
-every live resource on the first apply (the folder via a lookup by title, the
-dashboards by uid, contact points by name, rule groups by `folderUID:name`).
-Delete `imports.tf` once that apply has run (#delete-deployed-one-shots).
+then stayed unreachable, so the state was rebuilt in R2 by importing every live
+resource (#3038: the folder by a lookup on its title, the dashboards by uid,
+contact points by name, rule groups by `folderUID:name`). The one-shot import
+blocks were removed in #3039.
 
 We still deliberately do **not** manage a `grafana_folder` resource here — to
 organize the dashboards, pre-create a folder once per stack and pass its uid

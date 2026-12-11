@@ -139,14 +139,6 @@ jobs:
             '$s | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')
           for e in $(jq -r '.[]' <<<"$TF_VAR_ssh_access_emails"); do echo "::add-mask::$e"; done
           export TF_VAR_ssh_access_emails
-          # One-shot (Dec 2026 move off HCP): write import blocks for the
-          # resources whose IDs Cloudflare assigns, so the first apply against
-          # the new, empty R2 state adopts them instead of creating duplicates.
-          # Fails the job if any lookup is ambiguous. Remove with
-          # state-migration/ once the migration apply has run (TODO(#3039)).
-          CF_ACCOUNT_ID=$(awk -F'"' '/^account_id[[:space:]]*=/{print $2}' terraform.tfvars) \
-          CF_ZONE_ID=$(awk -F'"' '/^zone_id[[:space:]]*=/{print $2}' terraform.tfvars) \
-            ./state-migration/gen-imports.sh imports.generated.tf
           terraform init -input=false
           # Build any operator-supplied -replace flags. Empty (the default, and
           # always on push) => command byte-identical to the normal apply.

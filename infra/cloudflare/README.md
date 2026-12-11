@@ -73,8 +73,8 @@ tries to recreate live resources (#1357).
 
 Until Dec 2026 the state was on HCP Terraform. HCP had a security incident and
 then stayed unreachable, and the state could not be downloaded, so it was
-rebuilt in R2 by importing every live resource (`imports.tf` plus
-`state-migration/gen-imports.sh`, see below).
+rebuilt in R2 by importing every live resource (#3038; the one-shot import
+code was removed in #3039 after the migration apply).
 
 - **Auth**: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` set to an R2 API token
   scoped to `wifihaven-tfstate` with Object Read & Write. In CI these come from
@@ -137,7 +137,7 @@ gh secret set CLOUDFLARE_DNS_API_TOKEN --repo wifihaven/wifihaven
 
 ## One-time state backend setup (operator-gated)
 
-Do this once, before merging the PR that moved the backend to R2.
+Done once (Dec 2026); kept here for rebuilding the backend from scratch.
 
 1. **Create the bucket.** Cloudflare dash → R2 → Create bucket, name
    `wifihaven-tfstate`, location Automatic. Leave public access off.
@@ -145,23 +145,13 @@ Do this once, before merging the PR that moved the backend to R2.
    **Object Read & Write**, applied to `wifihaven-tfstate` only. Store the
    access key ID and secret as `TF_STATE_R2_ACCESS_KEY_ID` and
    `TF_STATE_R2_SECRET_ACCESS_KEY`.
-3. **Merge.** The first apply finds an empty state and adopts the live
-   resources through the import blocks: static IDs in `imports.tf`, and
-   Cloudflare-assigned IDs (DNS records, email routing) that
-   `state-migration/gen-imports.sh` looks up and writes to
-   `imports.generated.tf` (gitignored) right before the apply. A lookup that
-   matches zero or several records fails the job before anything is applied.
-   Resources that never reached state (the #3024 tunnel, SSH and backup
-   resources) are created.
-4. **Check** that the run log shows only imports plus the expected creates,
-   then delete `imports.tf`, `state-migration/` and the generator step in
-   `master-cloudflare.yml` (#delete-deployed-one-shots).
+3. If the state is ever lost again, adopt the live resources with `import`
+   blocks before the first apply (see #3038 for the pattern), or the apply
+   tries to create duplicates.
 
 For a local plan, export the same two keys as `AWS_ACCESS_KEY_ID` /
 `AWS_SECRET_ACCESS_KEY`, plus `CLOUDFLARE_API_TOKEN` and
-`TF_VAR_ssh_access_emails`, run `state-migration/gen-imports.sh
-imports.generated.tf` with `CF_ACCOUNT_ID` / `CF_ZONE_ID` from
-`terraform.tfvars`, then `terraform init && terraform plan`.
+`TF_VAR_ssh_access_emails`, then `terraform init && terraform plan`.
 
 ## Subsequent changes
 
