@@ -43,9 +43,11 @@ Declarative config for everything Cloudflare-side (#613):
   login is created once outside this repo. The SSH app offers whatever the
   account has. Keep the one-time PIN enabled as the break-glass login. `api.wifihaven.net`
   follows `api_prod_origin`: `"render"` (today) or `"tunnel"` (the cutover flip).
-  The tunnel secret is generated here, so the state (in R2) now holds a secret;
-  `terraform output -raw home_tunnel_token` gives the connector token for the
-  server. Server side: [`deploy/operator-prod/README.md`](../../deploy/operator-prod/README.md).
+  The tunnel secrets are generated here, so the state (in R2) holds secrets;
+  `terraform output -raw home_tunnel_token` (API, for the stack's `.env`) and
+  `home_ssh_tunnel_token` (SSH, for the host service) give the connector
+  tokens, unless a tunnel's token was refreshed in the dash, which Terraform
+  can't see. Server side: [`deploy/operator-prod/README.md`](../../deploy/operator-prod/README.md).
   The CI token additionally needs `Account / Cloudflare Tunnel / Edit` and
   `Account / Access: Apps and Policies / Edit`, and Zero Trust must be set up
   on the account once (team name + the free plan) in the dash. Because
