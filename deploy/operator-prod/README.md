@@ -77,21 +77,27 @@ from the dev stack (compose project `wifihaven`).
    If the dev stack on this box also has a `wifihaven-update` unit, retire it
    first; there is one unit name per host.
 
-5. **cloudflared on the host.** Install from Cloudflare's package repo
-   (https://pkg.cloudflare.com) so `apt upgrade` keeps it current. Then, on a
-   machine with the R2 state credentials (see `infra/cloudflare/README.md`):
+5. **Two tunnel connectors.** Get both tokens from Zero Trust → Networks →
+   Tunnels (or `terraform output -raw <name>` in `infra/cloudflare` with the R2
+   state credentials). Both are secrets: they live only in the Terraform state
+   (R2) and on the server.
 
-   ```sh
-   cd infra/cloudflare && terraform output -raw home_tunnel_token
-   ```
+   - **API tunnel `wifihaven-home`, in Docker.** Put its token
+     (`home_tunnel_token`) in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`. The
+     `cloudflared` service in the operator overlay runs it and reaches the API
+     at `http://api:8080` on the compose network; `./start.sh` refuses to
+     start the stack without it.
+   - **SSH tunnel `home-ssh`, on the host.** Install cloudflared from
+     Cloudflare's package repo (https://pkg.cloudflare.com) so `apt upgrade`
+     keeps it current, then run it as a systemd service with its token
+     (`home_ssh_tunnel_token`):
 
-   and on the server:
+     ```sh
+     sudo cloudflared service install <home-ssh token>
+     ```
 
-   ```sh
-   sudo cloudflared service install <token>
-   ```
-
-   The token is a secret. It lives only in the Terraform state (R2) and on the server.
+     It stays outside Docker on purpose: it is the way in when the stack or
+     Docker is broken.
 
 6. **SSH through Access.** Keep sshd key-only (`PasswordAuthentication no`).
    On the client:

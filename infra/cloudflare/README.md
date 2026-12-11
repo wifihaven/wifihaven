@@ -27,9 +27,11 @@ Declarative config for everything Cloudflare-side (#613):
   cannot complete it). support@ and press@ were routed to Plain and the press
   Email Worker until #2959 removed them; they no longer receive mail.
 
-- **Home-server prod tunnel** (#3024, `tunnel.tf`): the remotely managed
-  Cloudflare Tunnel `wifihaven-home`, its ingress (`api`, `api-home` →
-  `http://localhost:<api_origin_port>`, `ssh.wifihaven.net` and `ssh.brenn.app` → `ssh://localhost:22`), the
+- **Home-server tunnels** (#3024, `tunnel.tf`): two remotely managed
+  Cloudflare Tunnels. `wifihaven-home` carries `api` and `api-home` to
+  `http://api:8080`; its connector runs in the prod compose stack. `home-ssh`
+  carries `ssh.wifihaven.net` and `ssh.brenn.app` to `ssh://localhost:22`; its
+  connector runs on the host, so SSH survives the stack being down. Also the
   proxied `api-home` / `ssh` CNAMEs (the `ssh` one in both zones), and one
   Cloudflare Access app covering both SSH hostnames that admits only
   `ssh_access_emails`. That list is not in git: CI reads it from the
