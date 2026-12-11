@@ -50,41 +50,33 @@ environment-agnostic: each selects its data via the templated
 whichever Prometheus the viewer points it at. The target stack is selected
 purely by the `grafana_url` / `grafana_auth` variables.
 
-### State backend — remote (HCP Terraform)
+### State backend — remote (Cloudflare R2)
 
-State lives on **HCP Terraform** (Terraform Cloud, free tier) via the
-`cloud {}` block in `main.tf`, not a local file (#1406). The dashboards were
-upsert-by-uid idempotent and survived empty state on their own, but the
-**alerting** work this unblocks — contact points, the singleton notification
-policy, and rule groups (#1403/#1404/#1405) — is stateful: a create against
-fresh-every-run empty state either 409s on a fixed identifier or accumulates
-duplicates, and the root notification policy has no upsert-by-uid. Remote
-state gives Terraform a canonical prior state so those resources reconcile
-idempotently. The state holds resource IDs but no secrets (the Grafana token
-comes from `grafana_auth` / the `GRAFANA_AUTH` secret, not the state). This
-mirrors the `infra/cloudflare` backend (#1357).
+State lives in the R2 bucket `wifihaven-tfstate` under the key
+`grafana/terraform.tfstate`, via the S3 backend in `main.tf`, with
+`use_lockfile = true` for locking (Terraform ≥ 1.10). It is the same bucket and
+the same `TF_STATE_R2_*` token as `infra/cloudflare`; see
+[its README](../cloudflare/README.md#state-backend--remote-cloudflare-r2) for
+the bucket setup. Remote state is required (#1406): the **alerting** resources
+(contact points, the singleton notification policy, rule groups) are stateful,
+so a create against empty state either 409s or duplicates. The state holds
+resource IDs but no secrets.
 
-- **Org / workspace**: from the `TF_CLOUD_ORGANIZATION` and `TF_WORKSPACE` env
-  vars (the workflow sets them to `wifihaven` / `grafana`; local operators
-  export the same). The `cloud {}` block is intentionally empty so it stays
-  account- and creds-agnostic.
-- **Auth**: the `TF_TOKEN_app_terraform_io` env var (an HCP user/team API
-  token). In CI it is the `TF_API_TOKEN` repo secret.
-- **Execution mode**: the workspace runs in **Local** mode — HCP only stores
-  state + provides locking; `terraform apply` runs on the GitHub runner, so
-  the Grafana service-account token stays a GitHub secret and never moves into
-  HCP. Same pattern as `infra/cloudflare`.
+Until Dec 2026 the state was on HCP Terraform. HCP had a security incident and
+then stayed unreachable, so the state was rebuilt in R2: `imports.tf` adopts
+every live resource on the first apply (the folder via a lookup by title, the
+dashboards by uid, contact points by name, rule groups by `folderUID:name`).
+Delete `imports.tf` once that apply has run (#delete-deployed-one-shots).
 
 We still deliberately do **not** manage a `grafana_folder` resource here — to
 organize the dashboards, pre-create a folder once per stack and pass its uid
 via the optional `folder_uid` variable; when unset the dashboards land in the
 stack's General folder.
 
-> **Drift caveat** (`memory/cloudflare_tf_backend.md`): a local checkout
-> *missing* the `cloud {}` block (or without the `TF_CLOUD_ORGANIZATION` /
-> `TF_WORKSPACE` env exported) silently falls back to **local** state and can
-> propose recreating live resources. After `terraform init`, confirm you are
-> on the remote backend with `terraform state pull` before any `apply`.
+> **Drift caveat**: a local `terraform init -backend=false` or a missing R2
+> credential leaves you on **local**, empty state, and a plan then proposes
+> recreating live resources. After `terraform init`, confirm you are on the
+> remote backend with `terraform state pull` before any `apply`.
 
 **Not managed here**: the Grafana Cloud stack itself (created once in the
 dashboard), the Prometheus datasource (dashboards use a
@@ -102,7 +94,7 @@ too:
 - **A managed alerts folder** ([`alerting-rules.tf`](alerting-rules.tf)) that
   the rule groups live in. Unlike the dashboards, a Grafana managed alert rule
   group needs a concrete, non-empty folder, so this one is managed in-repo
-  (idempotent now that the HCP backend owns its state).
+  (idempotent now that the remote backend owns its state).
 - **Warning rule group** ([`alerting-rules-warning.tf`](alerting-rules-warning.tf),
   #1405, #2553, #2646) — W1–W5, W9, W10, W14–W19 (§7.2). W5 ships **disabled** (`is_paused`)
   because its series is router-pushed and not yet trustworthy in prod (§8,
@@ -146,28 +138,14 @@ the bar is a real forced firing reaching the inbox.
 
 ## Prerequisites
 
-> **HARD PREREQUISITE — the HCP workspace must exist before the `cloud {}`
-> block can be used.** The `cloud {}` block in `main.tf` points at HCP
-> Terraform org `wifihaven` / workspace `grafana`. That workspace is **not**
-> created by the CD pipeline — it is a one-time, operator-gated setup step
-> (see [One-time backend setup](#one-time-backend-setup--state-adoption-operator-gated)
-> below). If the workspace is missing, `terraform init` fails with
-> `Invalid workspace selection — Terraform failed to find workspace "grafana"
-> in organization wifihaven`, and **every** `master-grafana.yml` run on `main`
-> goes red at init (this was [#1440](https://github.com/wifihaven/wifihaven/issues/1440),
-> the gap left by the #1406 backend migration; #1357 did this for `cloudflare`).
-> Merging a `cloud {}` block before its workspace exists is therefore a
-> back-compat trap: create the workspace first, then merge the block.
-
 1. A Grafana Cloud stack exists (free tier is fine; see design §6.2) — one
    stack serves every environment. Ours is
    [`wifihaven.grafana.net`](https://wifihaven.grafana.net).
 2. A **Grafana service-account token** for the stack with dashboard write
    scope: Grafana Cloud → Administration → Service accounts → add token.
-3. Terraform ≥ 1.6 installed (`brew install terraform`).
-4. The **`grafana` HCP Terraform workspace** exists in org `wifihaven`,
-   Execution Mode = Local, no VCS attachment — see
-   [One-time backend setup](#one-time-backend-setup--state-adoption-operator-gated).
+3. Terraform ≥ 1.10 installed (`brew install terraform`).
+4. The `wifihaven-tfstate` R2 bucket and its token exist (see
+   [`infra/cloudflare/README.md`](../cloudflare/README.md#one-time-state-backend-setup-operator-gated)).
 
 ## CI / auto-deploy (the normal path)
 
@@ -175,13 +153,14 @@ Deploys run from the `master-grafana.yml` pipeline on push to `main` (see
 [In the CD pipeline](#in-the-cd-pipeline) above). Its `paths:` filter is
 scoped to `deploy/grafana/**` and `infra/grafana/**`, so a dashboard or
 Terraform change triggers the pipeline — and nothing else does.
-Authentication comes from six GitHub Actions secrets set out-of-band (never
+Authentication comes from seven GitHub Actions secrets set out-of-band (never
 committed):
 
 ```sh
 gh secret set GRAFANA_URL            -R wifihaven/wifihaven --body 'https://wifihaven.grafana.net'
 gh secret set GRAFANA_AUTH           -R wifihaven/wifihaven --body '<service-account token>'
-gh secret set TF_API_TOKEN           -R wifihaven/wifihaven --body '<HCP user/team token>'
+gh secret set TF_STATE_R2_ACCESS_KEY_ID     -R wifihaven/wifihaven --body '<R2 token access key id>'
+gh secret set TF_STATE_R2_SECRET_ACCESS_KEY -R wifihaven/wifihaven --body '<R2 token secret>'
 gh secret set GRAFANA_OPERATOR_EMAIL -R wifihaven/wifihaven --body '<operator email>'
 gh secret set GRAFANA_SM_URL         -R wifihaven/wifihaven --body '<Synthetic Monitoring API URL>'
 gh secret set GRAFANA_SM_ACCESS_TOKEN -R wifihaven/wifihaven --body '<Synthetic Monitoring access token>'
@@ -191,11 +170,11 @@ gh secret set GRAFANA_SM_ACCESS_TOKEN -R wifihaven/wifihaven --body '<Synthetic 
 |--------|---------|
 | `GRAFANA_URL` | Base URL of the Grafana Cloud stack. |
 | `GRAFANA_AUTH` | Grafana service-account token with dashboard (and alert) write scope. |
-| `TF_API_TOKEN` | HCP Terraform state-backend auth (`app.terraform.io` → Account settings → Tokens). |
+| `TF_STATE_R2_ACCESS_KEY_ID` / `TF_STATE_R2_SECRET_ACCESS_KEY` | State backend auth: the R2 token scoped to `wifihaven-tfstate` (shared with `infra/cloudflare`). Once the Grafana secrets are set, missing ones **fail** the deploy. |
 | `GRAFANA_OPERATOR_EMAIL` | Address every alert contact point delivers to (#1403). Fed as `TF_VAR_operator_email`; never committed. |
-| `GRAFANA_SM_URL` / `GRAFANA_SM_ACCESS_TOKEN` | Synthetic Monitoring API for the external prod `/api/health` check behind alert C8 (#3024, `synthetic-monitoring.tf`). From Grafana Cloud → Testing & synthetics → Synthetics → Config. Once the first four are set, missing SM secrets **fail** the deploy rather than skip it. |
+| `GRAFANA_SM_URL` / `GRAFANA_SM_ACCESS_TOKEN` | Synthetic Monitoring API for the external prod `/api/health` check behind alert C8 (#3024, `synthetic-monitoring.tf`). From Grafana Cloud → Testing & synthetics → Synthetics → Config. Once `GRAFANA_URL`, `GRAFANA_AUTH` and `GRAFANA_OPERATOR_EMAIL` are set, missing SM secrets **fail** the deploy rather than skip it. |
 
-Until the first four are set, the deploy job is a no-op gate. The PR acceptance bar
+Until `GRAFANA_URL`, `GRAFANA_AUTH` and `GRAFANA_OPERATOR_EMAIL` are set, the deploy job is a no-op gate. The PR acceptance bar
 is `terraform fmt`/`validate`-clean config plus `actionlint`-clean workflows,
 not a live deploy.
 
@@ -203,97 +182,14 @@ not a live deploy.
 CI as the `grafana-terraform` lint job (mirrors the `render-blueprint`
 precedent).
 
-## One-time backend setup + state adoption (operator-gated)
-
-Do this **once**, locally, before merging anything that triggers the pipeline.
-Unlike `infra/cloudflare` (which migrated a real local `terraform.tfstate`),
-this directory was **stateless by design** — there is no persisted local state
-to migrate. So adoption relies on the dashboards' `overwrite = true` /
-stable-`uid` upsert: the very first apply against the empty HCP state **updates
-the existing dashboards by uid** instead of creating duplicates, and after that
-first apply the state tracks all 7 so the **second apply is a no-op**. That is
-the structural reason there is no duplicate-dashboard churn.
-
-1. **Create the HCP workspace.** In the existing `wifihaven` org (the same org
-   as `infra/cloudflare`), create a workspace named `grafana` with **Execution
-   Mode = Local** and **no VCS attachment** — mirror the `cloudflare` workspace
-   exactly. Local mode matters: the apply must run on your machine / the runner
-   where the Grafana provider plugin and `grafana_auth` live, not remotely on
-   HCP. **The CD pipeline does not create this** — until it exists, every
-   `master-grafana.yml` run on `main` fails at `terraform init` with `Invalid
-   workspace selection` (#1440).
-
-   Either via the **UI** (https://app.terraform.io → `wifihaven` → New workspace
-   → API-driven / CLI-driven → name `grafana` → Settings → General → Execution
-   Mode = Local), or via the **API** (mirrors `cloudflare`):
-
-   ```sh
-   curl -s -X POST \
-     -H "Authorization: Bearer $TF_API_TOKEN" \
-     -H "Content-Type: application/vnd.api+json" \
-     https://app.terraform.io/api/v2/organizations/wifihaven/workspaces \
-     -d '{"data":{"type":"workspaces","attributes":{"name":"grafana","execution-mode":"local","auto-apply":false}}}'
-   ```
-
-2. **Authenticate + point at the workspace:**
-
-   ```sh
-   cd infra/grafana
-   export TF_TOKEN_app_terraform_io=<HCP user/team token>   # or run: terraform login
-   export TF_CLOUD_ORGANIZATION=wifihaven
-   export TF_WORKSPACE=grafana
-   export TF_VAR_grafana_url=https://wifihaven.grafana.net
-   export TF_VAR_grafana_auth=<service-account token>
-   export TF_VAR_operator_email=<operator email>   # alert contact-point destination (#1403)
-   ```
-
-3. **Init against the cloud backend and confirm you're on it.** Per
-   `memory/cloudflare_tf_backend.md`, a checkout that silently fell back to
-   **local** state is the failure mode to guard against — so verify before any
-   apply:
-
-   ```sh
-   terraform init
-   terraform state pull | head        # must show the HCP-backed (cloud) state
-   ```
-
-   > If you do happen to have a leftover local `terraform.tfstate` from a past
-   > manual apply, run `terraform init -migrate-state` instead and answer "yes"
-   > to copy it up — but the clean case here has none.
-
-4. **First apply adopts the dashboards; second apply proves the no-op.**
-
-   ```sh
-   terraform apply                     # adopts all 7 dashboards by uid (no dupes)
-   terraform apply                     # Expect: "No changes." — the acceptance bar
-   terraform state list                # the 7 dashboards below
-   ```
-
-   `terraform state list` should show exactly:
-
-   ```
-   grafana_dashboard.wifihaven["api-health"]
-   grafana_dashboard.wifihaven["api-self-metrics"]
-   grafana_dashboard.wifihaven["router-fleet"]
-   grafana_dashboard.wifihaven["rollup-health"]
-   grafana_dashboard.wifihaven["db-health"]
-   grafana_dashboard.wifihaven["data-quality-ingest"]
-   grafana_dashboard.wifihaven["enforcement"]
-   ```
-
-5. **Set the CI secrets** (`GRAFANA_URL`, `GRAFANA_AUTH`, `TF_API_TOKEN`) as
-   above. From here, merges to `main` apply automatically.
-
 ## Manual apply (one environment)
 
 ```sh
 cd infra/grafana
 
-# HCP remote state (skip the org/workspace exports only if you've already run
-# `terraform login` AND the cloud{} block's workspace is set some other way).
-export TF_TOKEN_app_terraform_io=<HCP user/team token>
-export TF_CLOUD_ORGANIZATION=wifihaven
-export TF_WORKSPACE=grafana
+# R2 remote state: the wifihaven-tfstate bucket token.
+export AWS_ACCESS_KEY_ID=<R2 token access key id>
+export AWS_SECRET_ACCESS_KEY=<R2 token secret>
 
 export TF_VAR_grafana_url=https://wifihaven.grafana.net
 export TF_VAR_grafana_auth=<service-account token>
@@ -307,8 +203,7 @@ terraform apply
 ```
 
 The dashboard secrets can also go in `terraform.tfvars` (gitignored — both
-values are secrets); the HCP org/workspace must stay env vars (the `cloud {}`
-block is intentionally empty). With migrated state, `apply` is a no-op on an
+values are secrets); the R2 credentials stay env vars. With migrated state, `apply` is a no-op on an
 unchanged repo.
 
 ## Subsequent changes

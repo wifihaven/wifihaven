@@ -41,7 +41,7 @@ Declarative config for everything Cloudflare-side (#613):
   login is created once outside this repo. The SSH app offers whatever the
   account has. Keep the one-time PIN enabled as the break-glass login. `api.wifihaven.net`
   follows `api_prod_origin`: `"render"` (today) or `"tunnel"` (the cutover flip).
-  The tunnel secret is generated here, so the HCP state now holds a secret;
+  The tunnel secret is generated here, so the state (in R2) now holds a secret;
   `terraform output -raw home_tunnel_token` gives the connector token for the
   server. Server side: [`deploy/operator-prod/README.md`](../../deploy/operator-prod/README.md).
   The CI token additionally needs `Account / Cloudflare Tunnel / Edit` and
@@ -61,25 +61,29 @@ Declarative config for everything Cloudflare-side (#613):
 which only gets the `ssh` record here) (added once via the dash; NS flip at the
 registrar is a one-shot manual step), and the GitHub repo secrets.
 
-## State backend — remote (HCP Terraform)
+## State backend — remote (Cloudflare R2)
 
-State lives on **HCP Terraform** (Terraform Cloud, free tier) via the `cloud {}`
-block in `main.tf`, not a local file. This is what makes the CI apply pipeline
-viable: native state locking serializes applies, and a fresh CI checkout reads
-the canonical state instead of an empty local one — so it never tries to
-recreate the ~10 already-live resources (#1357 — closes the old `#613-followup`
-local-state TODO).
+State lives in the R2 bucket **`wifihaven-tfstate`** under the key
+`cloudflare/terraform.tfstate`, via the S3 backend in `main.tf` (`infra/grafana`
+uses the same bucket, key `grafana/terraform.tfstate`). `use_lockfile = true`
+gives state locking: R2 supports `If-None-Match` conditional writes, and
+Terraform ≥ 1.10 uses them for a lock object next to the state. A fresh CI
+checkout reads the canonical state instead of an empty local one, so it never
+tries to recreate live resources (#1357).
 
-- **Org / workspace**: from the `TF_CLOUD_ORGANIZATION` and `TF_WORKSPACE` env
-  vars (the workflow sets them to `wifihaven` / `cloudflare`; local operators
-  export the same). The `cloud {}` block is intentionally empty so it stays
-  account- and creds-agnostic.
-- **Auth**: the `TF_TOKEN_app_terraform_io` env var (an HCP user/team API
-  token). In CI it is the `TF_API_TOKEN` repo secret.
-- **Execution mode**: the workspace runs in **Local** mode — HCP only stores
-  state + provides locking; `terraform apply` runs on the GitHub runner (like
-  the infra/grafana pipeline), so the Cloudflare token stays a GitHub secret
-  and never moves into HCP.
+Until Dec 2026 the state was on HCP Terraform. HCP had a security incident and
+then stayed unreachable, and the state could not be downloaded, so it was
+rebuilt in R2 by importing every live resource (`imports.tf` plus
+`state-migration/gen-imports.sh`, see below).
+
+- **Auth**: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` set to an R2 API token
+  scoped to `wifihaven-tfstate` with Object Read & Write. In CI these come from
+  the `TF_STATE_R2_ACCESS_KEY_ID` / `TF_STATE_R2_SECRET_ACCESS_KEY` repo
+  secrets.
+- **The bucket is not managed by Terraform.** A stack can't create the bucket
+  its own state lives in, so it is made once by hand (below).
+- Since #3024 the state holds a secret (the tunnel secret and connector
+  token), so treat the bucket token like any other credential.
 
 ## Applies are CI-driven
 
@@ -91,8 +95,9 @@ edit the HCL, open a PR, and the apply happens on merge.
 
 - The PR-time gate is the `cloudflare-terraform` job in `ci.yml` (fmt +
   `validate -backend=false`). It needs no creds and does not apply.
-- The pipeline no-ops (skips with a notice) until `TF_API_TOKEN` and a
-  DNS-scoped Cloudflare token are set — see below.
+- The pipeline no-ops (skips with a notice) until a Cloudflare token is set.
+  Once it is, the state-backend secrets and `SSH_ACCESS_EMAILS` are required
+  and the job fails if any is missing — see below.
 
 ## Prerequisites
 
@@ -104,15 +109,16 @@ edit the HCL, open a PR, and the apply happens on merge.
    - `Account / Cloudflare Tunnel / Edit` and
      `Account / Access: Apps and Policies / Edit` (#3024, `tunnel.tf`)
    - `Account / Workers R2 Storage / Edit` (#3024, `backups.tf`)
-4. Terraform ≥ 1.6 installed (`brew install terraform`).
+4. Terraform ≥ 1.10 installed (`brew install terraform`).
 
 ## Required secrets / token scope
 
-The CI apply needs two repo secrets:
+The CI apply needs these repo secrets:
 
 | Secret | Purpose | Notes |
 |--------|---------|-------|
-| `TF_API_TOKEN` | HCP Terraform state-backend auth | User/team token from app.terraform.io → Account settings → Tokens. |
+| `TF_STATE_R2_ACCESS_KEY_ID` / `TF_STATE_R2_SECRET_ACCESS_KEY` | State backend auth | R2 API token scoped to the `wifihaven-tfstate` bucket, Object Read & Write (shared with `infra/grafana`). |
+| `SSH_ACCESS_EMAILS` | SSH Access allow-list (#3024) | Comma-separated emails. |
 | `CLOUDFLARE_DNS_API_TOKEN` (preferred) or `CLOUDFLARE_API_TOKEN` | Cloudflare provider auth | Needs **both** `Account / Cloudflare Pages / Edit` **and** `Zone / DNS / Edit` on wifihaven.net, plus `Account / Cloudflare Tunnel / Edit` and `Account / Access: Apps and Policies / Edit` and `Account / Workers R2 Storage / Edit` (#3024). |
 
 > ⚠️ **Token-scope caveat.** The existing `CLOUDFLARE_API_TOKEN` secret was
@@ -124,96 +130,38 @@ The CI apply needs two repo secrets:
 > prefers it and falls back to `CLOUDFLARE_API_TOKEN`).
 
 ```sh
-gh secret set TF_API_TOKEN --repo wifihaven/wifihaven
+gh secret set TF_STATE_R2_ACCESS_KEY_ID --repo wifihaven/wifihaven
+gh secret set TF_STATE_R2_SECRET_ACCESS_KEY --repo wifihaven/wifihaven
 gh secret set CLOUDFLARE_DNS_API_TOKEN --repo wifihaven/wifihaven
 ```
 
-## One-time backend setup + state migration (operator-gated)
+## One-time state backend setup (operator-gated)
 
-Do this **once**, locally, with your existing local state present. It moves the
-already-live resources into HCP so CI does not try to recreate them. **Run this
-before merging anything that would trigger the pipeline.**
+Do this once, before merging the PR that moved the backend to R2.
 
-1. **Create the HCP org + workspace.** On https://app.terraform.io create an org
-   named `wifihaven` (or adjust `TF_CLOUD_ORGANIZATION` in the workflow + below)
-   and a workspace named `cloudflare`. Set the workspace **Execution Mode =
-   Local** (workspace → Settings → General).
+1. **Create the bucket.** Cloudflare dash → R2 → Create bucket, name
+   `wifihaven-tfstate`, location Automatic. Leave public access off.
+2. **Create its token.** R2 → Manage API tokens → Create API token, permission
+   **Object Read & Write**, applied to `wifihaven-tfstate` only. Store the
+   access key ID and secret as `TF_STATE_R2_ACCESS_KEY_ID` and
+   `TF_STATE_R2_SECRET_ACCESS_KEY`.
+3. **Merge.** The first apply finds an empty state and adopts the live
+   resources through the import blocks: static IDs in `imports.tf`, and
+   Cloudflare-assigned IDs (DNS records, email routing) that
+   `state-migration/gen-imports.sh` looks up and writes to
+   `imports.generated.tf` (gitignored) right before the apply. A lookup that
+   matches zero or several records fails the job before anything is applied.
+   Resources that never reached state (the #3024 tunnel, SSH and backup
+   resources) are created.
+4. **Check** that the run log shows only imports plus the expected creates,
+   then delete `imports.tf`, `state-migration/` and the generator step in
+   `master-cloudflare.yml` (#delete-deployed-one-shots).
 
-2. **Authenticate + point at the workspace:**
-
-   ```sh
-   cd infra/cloudflare
-   export TF_TOKEN_app_terraform_io=<HCP user/team token>   # or run: terraform login
-   export TF_CLOUD_ORGANIZATION=wifihaven
-   export TF_WORKSPACE=cloudflare
-   export CLOUDFLARE_API_TOKEN=<token with Pages + Zone:DNS Edit>
-   ```
-
-3. **Migrate the existing local state into HCP:**
-
-   ```sh
-   terraform init -migrate-state
-   # Terraform detects the backend change (local → cloud) and offers to copy the
-   # existing terraform.tfstate into the new HCP workspace. Answer "yes".
-   ```
-
-4. **Verify nothing will be recreated.** A clean plan must report **No
-   changes** — that proves all live resources are tracked:
-
-   ```sh
-   terraform plan
-   # Expect: "No changes. Your infrastructure matches the configuration."
-   ```
-
-   `terraform state list` should show at least these resources (the original
-   #1357 migration snapshot; the live set has since grown — the `app` /
-   `app-staging` domains + `spa_app*` records (#1832), the `e2e_edge` AAAA
-   (#1677), and the `marketing` project (#1842)):
-
-   ```
-   cloudflare_pages_project.prod
-   cloudflare_pages_project.staging
-   cloudflare_pages_domain.apex
-   cloudflare_pages_domain.www
-   cloudflare_pages_domain.staging
-   cloudflare_record.spf
-   cloudflare_record.spa_apex
-   cloudflare_record.spa_www
-   cloudflare_record.spa_staging
-   cloudflare_record.api_prod
-   cloudflare_record.api_staging
-   cloudflare_record.e2e_brand
-   cloudflare_record.e2e_mid
-   cloudflare_record.e2e_edge
-   ```
-
-   **If the local state was lost** (plan wants to *create* resources that
-   already exist), do NOT apply — `terraform import` each one, then re-run
-   `terraform plan` until it is clean:
-
-   ```sh
-   terraform import cloudflare_pages_project.prod    wifihaven/wifihaven
-   terraform import cloudflare_pages_project.staging wifihaven/wifihaven-staging
-   terraform import cloudflare_pages_domain.apex     wifihaven/wifihaven/wifihaven.net
-   terraform import cloudflare_pages_domain.www      wifihaven/wifihaven/www.wifihaven.net
-   terraform import cloudflare_pages_domain.staging  wifihaven/wifihaven-staging/staging.wifihaven.net
-   terraform import cloudflare_record.spf           <zone_id>/<record_id>
-   terraform import cloudflare_record.spa_apex      <zone_id>/<record_id>
-   terraform import cloudflare_record.spa_www       <zone_id>/<record_id>
-   terraform import cloudflare_record.spa_staging   <zone_id>/<record_id>
-   terraform import cloudflare_record.api_prod      <zone_id>/<record_id>
-   terraform import cloudflare_record.api_staging   <zone_id>/<record_id>
-   terraform import cloudflare_record.e2e_brand     <zone_id>/<record_id>
-   terraform import cloudflare_record.e2e_mid       <zone_id>/<record_id>
-   terraform import cloudflare_record.e2e_edge      <zone_id>/<record_id>
-   ```
-
-   (DNS record IDs: Cloudflare dash → DNS → each record, or the API
-   `GET /zones/<zone_id>/dns_records`. Pages import IDs use `<account>/<project>`
-   and `<account>/<project>/<domain>`. `zone_id` is in `terraform.tfvars`.)
-
-5. **Set the CI secrets** (`TF_API_TOKEN`, `CLOUDFLARE_DNS_API_TOKEN`) as above.
-   From here, merges to `main` apply automatically.
+For a local plan, export the same two keys as `AWS_ACCESS_KEY_ID` /
+`AWS_SECRET_ACCESS_KEY`, plus `CLOUDFLARE_API_TOKEN` and
+`TF_VAR_ssh_access_emails`, run `state-migration/gen-imports.sh
+imports.generated.tf` with `CF_ACCOUNT_ID` / `CF_ZONE_ID` from
+`terraform.tfvars`, then `terraform init && terraform plan`.
 
 ## Subsequent changes
 
