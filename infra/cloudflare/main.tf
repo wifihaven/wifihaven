@@ -32,33 +32,40 @@
 #     since #2082). If Web Analytics is ever turned off, drop that host from
 #     the script-src allowlist and its pin in web/src/security-headers.test.ts.
 #
-# State: remote backend on HCP Terraform (the `cloud {}` block below), free
-# tier, with native state locking. The API token comes from
+# State: remote backend in Cloudflare R2 (the `backend "s3"` block below, with
+# lockfile locking; on HCP Terraform until Dec 2026). The API token comes from
 # CLOUDFLARE_API_TOKEN env, not a tfvars file. Since #3024 the state also holds
 # one secret: the home tunnel's generated secret and connector token
-# (tunnel.tf) — treat workspace access accordingly.
+# (tunnel.tf) — treat access to the state bucket accordingly.
 # Applies are CI-driven on merge to main via
-# .github/workflows/master-cloudflare.yml; see README.md for the one-time
-# backend setup + local-state migration runbook (#1357, formerly the
-# #613-followup remote-state TODO).
+# .github/workflows/master-cloudflare.yml; see README.md "State backend".
 
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.10"
 
-  # Remote state on HCP Terraform (Terraform Cloud), free tier. Native state
-  # locking means CI applies can't race or clobber the operator's state, and a
-  # fresh CI checkout reads the canonical state instead of seeing an empty
-  # local one and trying to recreate the ~10 live resources (#1357; closes the
-  # old #613-followup local-state marker).
-  #
-  # Org + workspace come from TF_CLOUD_ORGANIZATION / TF_WORKSPACE env vars
-  # (set in .github/workflows/master-cloudflare.yml and documented in
-  # README.md), so this block stays account- and creds-agnostic. Auth is the
-  # TF_TOKEN_app_terraform_io env var. The workspace runs in *local* execution
-  # mode: HCP only stores state + provides locking, while `terraform apply`
-  # runs on the GitHub runner (mirrors the infra/grafana pipeline) with the
-  # Cloudflare token from GitHub secrets.
-  cloud {}
+  # State lives in Cloudflare R2 (S3-compatible), bucket wifihaven-tfstate,
+  # one key per stack. It moved off HCP Terraform in Dec 2026 after the HCP
+  # security incident and outage; R2 supports If-None-Match conditional writes,
+  # so use_lockfile gives the same state locking (Terraform >= 1.10). The
+  # bucket and its scoped token are created by hand (README.md "State
+  # backend"), never by this stack. Credentials come from AWS_ACCESS_KEY_ID /
+  # AWS_SECRET_ACCESS_KEY, which master-cloudflare.yml fills from the
+  # TF_STATE_R2_ACCESS_KEY_ID / TF_STATE_R2_SECRET_ACCESS_KEY secrets.
+  backend "s3" {
+    bucket       = "wifihaven-tfstate"
+    key          = "cloudflare/terraform.tfstate"
+    region       = "auto"
+    use_lockfile = true
+    endpoints = {
+      s3 = "https://10e3d73601893b2f3f180b44bc889c75.r2.cloudflarestorage.com"
+    }
+    use_path_style              = true
+    skip_credentials_validation = true
+    skip_metadata_api_check     = true
+    skip_region_validation      = true
+    skip_requesting_account_id  = true
+    skip_s3_checksum            = true
+  }
 
   required_providers {
     cloudflare = {

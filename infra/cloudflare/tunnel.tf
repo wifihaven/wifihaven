@@ -21,7 +21,7 @@
 # See deploy/operator-prod/README.md for the server side.
 #
 # Secrets: the tunnel secret is generated here and the connector token is a
-# sensitive output, so both live in the HCP Terraform state (which until now
+# sensitive output, so both live in the Terraform state in R2 (which until now
 # held no secrets — see main.tf). Read the token with
 #   terraform output -raw home_tunnel_token
 # and put it on the server only; never commit it.

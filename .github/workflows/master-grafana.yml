@@ -21,14 +21,13 @@ name: Master Grafana CD
 # grafana_dashboard is upserted by its stable uid (overwrite = true) — so a
 # re-run just reconciles the stack to the repo.
 #
-# State + locking live on HCP Terraform (the `cloud {}` block in
-# infra/grafana/main.tf, #1406); the apply itself runs here on the runner (HCP
-# workspace in *local* execution mode), exactly like the Cloudflare pipeline
-# (#1357). Remote state is the hard prerequisite for the alerting resources
+# State + locking live in the R2 bucket wifihaven-tfstate (the `backend "s3"`
+# block in infra/grafana/main.tf; on HCP Terraform until Dec 2026, #1406); the
+# apply runs here on the runner, exactly like the Cloudflare pipeline. Remote state is the hard prerequisite for the alerting resources
 # (#1403/#1404/#1405): a create against fresh-every-run empty state would 409 or
 # accumulate duplicates. With the migrated state, a re-run with no repo edits
-# reports "No changes". The one-time state migration + the TF_API_TOKEN secret
-# are operator-gated — see infra/grafana/README.md.
+# reports "No changes". The state bucket + its TF_STATE_R2_* secrets are
+# operator-gated — see infra/grafana/README.md.
 #
 # No production-approval gate: a dashboard change is low-risk and independent
 # of the API/SPA release, so it ships straight from a push to main (the change
@@ -45,9 +44,9 @@ on:
       - '.github/workflows/master-grafana.yml'
   workflow_dispatch:
 
-# Scoped to this pipeline's own group. Now that state lives on HCP (#1406) we do
+# Scoped to this pipeline's own group. Now that state is remote (#1406) we do
 # NOT cancel in-progress runs: killing `terraform apply` mid-run could orphan the
-# HCP state lock and block the next apply (mirrors master-cloudflare.yml).
+# state lock and block the next apply (mirrors master-cloudflare.yml).
 # Queueing lets the in-flight apply finish, then the next push reconciles to the
 # latest repo state.
 concurrency:
@@ -69,24 +68,31 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Check Grafana + HCP secrets are configured
+      - name: Check Grafana + state-backend secrets are configured
         id: gate
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
           GRAFANA_AUTH: ${{ secrets.GRAFANA_AUTH }}
-          TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+          TF_STATE_R2_ACCESS_KEY_ID: ${{ secrets.TF_STATE_R2_ACCESS_KEY_ID }}
+          TF_STATE_R2_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_R2_SECRET_ACCESS_KEY }}
           # operator_email has no default — the alerting resources (#1403) can't
           # apply without it, so gate on it too rather than red-failing the apply.
           GRAFANA_OPERATOR_EMAIL: ${{ secrets.GRAFANA_OPERATOR_EMAIL }}
           GRAFANA_SM_URL: ${{ secrets.GRAFANA_SM_URL }}
           GRAFANA_SM_ACCESS_TOKEN: ${{ secrets.GRAFANA_SM_ACCESS_TOKEN }}
         run: |
-          if [ -n "$GRAFANA_URL" ] && [ -n "$GRAFANA_AUTH" ] && [ -n "$TF_API_TOKEN" ] && [ -n "$GRAFANA_OPERATOR_EMAIL" ]; then
+          if [ -n "$GRAFANA_URL" ] && [ -n "$GRAFANA_AUTH" ] && [ -n "$GRAFANA_OPERATOR_EMAIL" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::GRAFANA_URL / GRAFANA_AUTH / TF_API_TOKEN / GRAFANA_OPERATOR_EMAIL not all set — skipping dashboard deploy. See infra/grafana/README.md for the one-time backend setup."
+            echo "::notice::GRAFANA_URL / GRAFANA_AUTH / GRAFANA_OPERATOR_EMAIL not all set — skipping dashboard deploy. See infra/grafana/README.md."
             exit 0
+          fi
+          # The state backend is required once the stack is configured: without
+          # it the apply would run against no state and duplicate everything.
+          if [ -z "$TF_STATE_R2_ACCESS_KEY_ID" ] || [ -z "$TF_STATE_R2_SECRET_ACCESS_KEY" ]; then
+            echo "::error title=State backend secrets missing::Set TF_STATE_R2_ACCESS_KEY_ID and TF_STATE_R2_SECRET_ACCESS_KEY (the R2 token for the wifihaven-tfstate bucket). See infra/grafana/README.md \"State backend\"."
+            exit 1
           fi
           # #3024: the external prod uptime check needs Synthetic Monitoring
           # creds. A configured stack without them is a misconfiguration, not a
@@ -106,10 +112,10 @@ jobs:
         if: steps.gate.outputs.configured == 'true'
         working-directory: infra/grafana
         env:
-          # HCP Terraform: remote state + locking (workspace in local exec mode).
-          TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
-          TF_CLOUD_ORGANIZATION: wifihaven
-          TF_WORKSPACE: grafana
+          # State backend: R2 bucket wifihaven-tfstate via the S3 backend
+          # (main.tf), same bucket as infra/cloudflare, its own key.
+          AWS_ACCESS_KEY_ID: ${{ secrets.TF_STATE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_R2_SECRET_ACCESS_KEY }}
           # Grafana provider auth — supplied to the apply running on the runner.
           TF_VAR_grafana_url: ${{ secrets.GRAFANA_URL }}
           TF_VAR_grafana_auth: ${{ secrets.GRAFANA_AUTH }}
@@ -120,18 +126,5 @@ jobs:
           TF_VAR_sm_url: ${{ secrets.GRAFANA_SM_URL }}
           TF_VAR_sm_access_token: ${{ secrets.GRAFANA_SM_ACCESS_TOKEN }}
         run: |
-          # The HCP workspace (TF_WORKSPACE=grafana) must already exist — it is a
-          # one-time, operator-gated setup step, NOT created by this pipeline (see
-          # infra/grafana/README.md "One-time backend setup"). If it is missing,
-          # `terraform init` fails with "Invalid workspace selection / failed to
-          # find workspace". Catch that specific case and print the fix, so the
-          # red CD is self-explanatory instead of looking like an apply error.
-          if ! init_out=$(terraform init -input=false 2>&1); then
-            echo "$init_out"
-            if echo "$init_out" | grep -q "Invalid workspace selection"; then
-              echo "::error title=HCP workspace missing::The HCP Terraform workspace '${TF_WORKSPACE}' does not exist in org '${TF_CLOUD_ORGANIZATION}'. This is the one-time backend setup, not an apply error. Create it (Execution Mode = Local, no VCS) per infra/grafana/README.md 'One-time backend setup', then re-run this job."
-            fi
-            exit 1
-          fi
-          echo "$init_out"
+          terraform init -input=false
           terraform apply -auto-approve -input=false

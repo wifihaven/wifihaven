@@ -10,3 +10,6 @@
 
 # tfvars: explicitly committed — the four IDs in terraform.tfvars are not
 # secrets. The actual secret (API token) lives in CLOUDFLARE_API_TOKEN.
+
+# Import blocks generated at deploy time by state-migration/gen-imports.sh.
+imports.generated.tf

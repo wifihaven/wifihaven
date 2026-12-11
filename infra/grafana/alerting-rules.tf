@@ -12,7 +12,7 @@
 # — there is no "General folder" fallback for rules the way there is for
 # dashboards. The dashboards stayed folder-less to keep their apply
 # stateless-idempotent, but that argument is moot now: the alerting resources
-# are stateful by nature and the HCP remote backend (#1406) already owns their
+# are stateful by nature and the remote backend (#1406; R2 since Dec 2026) owns their
 # state, so a managed folder reconciles idempotently alongside them. Keeping it
 # in-repo (rather than a hand-created folder + a uid variable) keeps the apply
 # fully reproducible per the repo's declarative-config preference.

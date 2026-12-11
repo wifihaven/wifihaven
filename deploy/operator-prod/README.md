@@ -79,7 +79,7 @@ from the dev stack (compose project `wifihaven`).
 
 5. **cloudflared on the host.** Install from Cloudflare's package repo
    (https://pkg.cloudflare.com) so `apt upgrade` keeps it current. Then, on a
-   machine with HCP Terraform access (see `infra/cloudflare/README.md`):
+   machine with the R2 state credentials (see `infra/cloudflare/README.md`):
 
    ```sh
    cd infra/cloudflare && terraform output -raw home_tunnel_token
@@ -91,7 +91,7 @@ from the dev stack (compose project `wifihaven`).
    sudo cloudflared service install <token>
    ```
 
-   The token is a secret. It lives only in the HCP state and on the server.
+   The token is a secret. It lives only in the Terraform state (R2) and on the server.
 
 6. **SSH through Access.** Keep sshd key-only (`PasswordAuthentication no`).
    On the client:

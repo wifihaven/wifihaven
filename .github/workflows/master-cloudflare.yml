@@ -10,15 +10,15 @@ name: Master Cloudflare CD
 #
 # Flow (one job):
 #   deploy-cloudflare — terraform apply of infra/cloudflare against the live
-#     wifihaven.net zone + Cloudflare Pages. State + locking live on HCP
-#     Terraform (the `cloud {}` block in main.tf); the apply itself runs here on
-#     the runner (HCP workspace in *local* execution mode), exactly like the
-#     Grafana pipeline.
+#     wifihaven.net zone + Cloudflare Pages. State + locking live in the R2
+#     bucket wifihaven-tfstate (the `backend "s3"` block in main.tf; on HCP
+#     Terraform until Dec 2026); the apply runs here on the runner, exactly like
+#     the Grafana pipeline.
 #
 # Why this needs remote state (#1357): infra/cloudflare used a LOCAL, gitignored
 # state file. A CI checkout has no such file, so a naive apply would see an
 # empty state and try to recreate all ~10 already-existing resources and fail.
-# The HCP remote backend gives CI the canonical state + a lock.
+# The remote backend gives CI the canonical state + a lock.
 #
 # The apply is idempotent: with the migrated state, a re-run with no repo edits
 # reports "No changes". PR review + the ci.yml cloudflare-terraform lint job
@@ -60,7 +60,7 @@ on:
 
 # Scoped to this pipeline's own group. Unlike master-grafana.yml we do NOT
 # cancel in-progress runs: killing `terraform apply` mid-run could orphan the
-# HCP state lock and block the next apply. Queueing lets the in-flight apply
+# state lock and block the next apply. Queueing lets the in-flight apply
 # finish, then the next push reconciles to the latest repo state.
 concurrency:
   group: master-cloudflare-${{ github.ref }}
@@ -81,18 +81,31 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Check Cloudflare + HCP secrets are configured
+      - name: Check Cloudflare + state-backend secrets are configured
         id: gate
         env:
-          TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_DNS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          TF_STATE_R2_ACCESS_KEY_ID: ${{ secrets.TF_STATE_R2_ACCESS_KEY_ID }}
+          TF_STATE_R2_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_R2_SECRET_ACCESS_KEY }}
+          SSH_ACCESS_EMAILS: ${{ secrets.SSH_ACCESS_EMAILS }}
         run: |
-          if [ -n "$TF_API_TOKEN" ] && [ -n "$CLOUDFLARE_TOKEN" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ -z "$CLOUDFLARE_TOKEN" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::TF_API_TOKEN and/or a Cloudflare token not set — skipping Cloudflare apply. See infra/cloudflare/README.md for the one-time backend setup."
+            echo "::notice::No Cloudflare token set — skipping Cloudflare apply. See infra/cloudflare/README.md."
+            exit 0
           fi
+          # With a Cloudflare token set, every other secret is required: a
+          # missing one is a misconfiguration, so fail loud and list them all
+          # (no-dark-by-default).
+          missing=()
+          [ -n "$TF_STATE_R2_ACCESS_KEY_ID" ] || missing+=(TF_STATE_R2_ACCESS_KEY_ID)
+          [ -n "$TF_STATE_R2_SECRET_ACCESS_KEY" ] || missing+=(TF_STATE_R2_SECRET_ACCESS_KEY)
+          [ -n "${SSH_ACCESS_EMAILS//[[:space:],]/}" ] || missing+=(SSH_ACCESS_EMAILS)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error title=Cloudflare CD secrets missing::Set these repo secrets: ${missing[*]}. See infra/cloudflare/README.md \"State backend\"."
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Set up Terraform
         if: steps.gate.outputs.configured == 'true'
@@ -104,10 +117,10 @@ jobs:
         if: steps.gate.outputs.configured == 'true'
         working-directory: infra/cloudflare
         env:
-          # HCP Terraform: remote state + locking (workspace in local exec mode).
-          TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
-          TF_CLOUD_ORGANIZATION: wifihaven
-          TF_WORKSPACE: cloudflare
+          # State backend: R2 bucket wifihaven-tfstate via the S3 backend
+          # (main.tf). The token is scoped to that bucket only.
+          AWS_ACCESS_KEY_ID: ${{ secrets.TF_STATE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_R2_SECRET_ACCESS_KEY }}
           # Cloudflare provider auth — needs Pages/Edit + Zone:DNS/Edit on
           # wifihaven.net. Prefer a dedicated DNS-scoped token; fall back to the
           # Pages deploy token only if it has been widened to cover DNS.
@@ -121,15 +134,19 @@ jobs:
           # here with a clear message (no-dark-by-default).
           SSH_ACCESS_EMAILS: ${{ secrets.SSH_ACCESS_EMAILS }}
         run: |
-          if [ -z "${SSH_ACCESS_EMAILS//[[:space:],]/}" ]; then
-            echo "::error title=SSH_ACCESS_EMAILS missing::Set the SSH_ACCESS_EMAILS repo secret (comma-separated emails allowed through the SSH Access app). See infra/cloudflare/README.md (#3024)."
-            exit 1
-          fi
           # Mask each address too: GitHub only masks the whole secret string.
           TF_VAR_ssh_access_emails=$(jq -cn --arg s "$SSH_ACCESS_EMAILS" \
             '$s | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')
           for e in $(jq -r '.[]' <<<"$TF_VAR_ssh_access_emails"); do echo "::add-mask::$e"; done
           export TF_VAR_ssh_access_emails
+          # One-shot (Dec 2026 move off HCP): write import blocks for the
+          # resources whose IDs Cloudflare assigns, so the first apply against
+          # the new, empty R2 state adopts them instead of creating duplicates.
+          # Fails the job if any lookup is ambiguous. Remove with
+          # state-migration/ once the migration apply has run.
+          CF_ACCOUNT_ID=$(awk -F'"' '/^account_id[[:space:]]*=/{print $2}' terraform.tfvars) \
+          CF_ZONE_ID=$(awk -F'"' '/^zone_id[[:space:]]*=/{print $2}' terraform.tfvars) \
+            ./state-migration/gen-imports.sh imports.generated.tf
           terraform init -input=false
           # Build any operator-supplied -replace flags. Empty (the default, and
           # always on push) => command byte-identical to the normal apply.
