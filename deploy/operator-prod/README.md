@@ -110,6 +110,10 @@ from the dev stack (compose project `wifihaven`).
    otherwise it becomes a second API connector that can't resolve `api:8080`,
    and it blocks installing the `home-ssh` service.
 
+   **Bring-up step for `wifihaven-home`:** after it first runs here, re-rotate
+   its token through Terraform ([#3042](https://github.com/wifihaven/wifihaven/issues/3042),
+   also a cutover gate below). Until then the dash token is the live one.
+
    **The dash token is authoritative.** "Refresh token" in Zero Trust rotates a
    tunnel's secret on Cloudflare's side; Terraform can't read the secret back,
    so `terraform output` then still prints the old, dead token and plans show
@@ -250,6 +254,7 @@ says how to confirm it.
 | External uptime check is live | Grafana → Synthetics shows `wifihaven-prod-api-health` passing (still against Render), and alert C8 exists and is OK. |
 | CD confirms the served sha | The last `Master API/UI CD` run's `Deploy production` job ended with "Production is serving the just-deployed build". |
 | Router + webhooks through the tunnel | ws push/apply from the test router on `api-home`, a Stripe test webhook, and the client-IP check above. |
+| API tunnel token matches Terraform ([#3042](https://github.com/wifihaven/wifihaven/issues/3042)) | Once `wifihaven-home` is running in the stack: run Master Cloudflare CD by hand with `replace_targets` = `random_id.home_tunnel_secret`, put the new `terraform output -raw home_tunnel_token` in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`, restart `cloudflared`, and `api-home.wifihaven.net/api/health` answers. (The Dec 2026 token was refreshed in the dash after it leaked, so Terraform's copy is stale until this runs.) |
 
 ## Cut over
 
