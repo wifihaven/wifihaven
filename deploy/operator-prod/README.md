@@ -135,7 +135,8 @@ from the dev stack (compose project `wifihaven`).
    Access app) opens an Access login first; only the emails
    in `ssh_access_emails` get through.
 
-   On the LAN, connect to `plex.lan` directly. To make plain `ssh plex.lan`
+   On the LAN, connect to the server directly as `plex.lan` (the same box as
+   `api.lan`). To make plain `ssh plex.lan`
    fall back to the tunnel when you are away, put this **above** any other
    `Host plex.lan` block:
 
