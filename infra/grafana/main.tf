@@ -46,8 +46,9 @@ terraform {
 
   # State lives in Cloudflare R2 (S3-compatible), bucket wifihaven-tfstate,
   # one key per stack. It moved off HCP Terraform in Dec 2026 after the HCP
-  # security incident and outage; R2 supports If-None-Match conditional writes,
-  # so use_lockfile gives the same state locking (Terraform >= 1.10). The
+  # security incident and outage. R2 supports If-None-Match conditional writes
+  # (https://developers.cloudflare.com/r2/api/s3/conditional-operations/), so
+  # use_lockfile gives the same state locking (Terraform >= 1.10). The
   # bucket and its scoped token are created by hand (README.md "State
   # backend"), never by this stack. Credentials come from AWS_ACCESS_KEY_ID /
   # AWS_SECRET_ACCESS_KEY, which master-grafana.yml fills from the

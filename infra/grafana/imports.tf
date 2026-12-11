@@ -1,3 +1,4 @@
+# TODO(#3039): delete after the migration apply.
 # One-shot state rebuild after leaving HCP Terraform (Dec 2026). The state now
 # lives in R2 (main.tf backend) and started empty, so resources that already
 # existed are adopted here instead of created. An import block for a resource

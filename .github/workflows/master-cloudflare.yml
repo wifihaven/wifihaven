@@ -143,7 +143,7 @@ jobs:
           # resources whose IDs Cloudflare assigns, so the first apply against
           # the new, empty R2 state adopts them instead of creating duplicates.
           # Fails the job if any lookup is ambiguous. Remove with
-          # state-migration/ once the migration apply has run.
+          # state-migration/ once the migration apply has run (TODO(#3039)).
           CF_ACCOUNT_ID=$(awk -F'"' '/^account_id[[:space:]]*=/{print $2}' terraform.tfvars) \
           CF_ZONE_ID=$(awk -F'"' '/^zone_id[[:space:]]*=/{print $2}' terraform.tfvars) \
             ./state-migration/gen-imports.sh imports.generated.tf

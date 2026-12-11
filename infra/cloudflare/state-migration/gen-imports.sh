@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# TODO(#3039): delete after the migration apply.
 # One-shot (#3024 follow-up): rebuild Terraform state after leaving HCP.
 #
 # The cloudflare stack's state lived only in HCP Terraform, which became
