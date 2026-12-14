@@ -85,14 +85,22 @@ as of 2026-12-14):
   - `www.etsy.com` → `zone1.www.etsy.com` → `h3.etsy.map.fastly.net` →
     `199.232.67.52` (Fastly shared anycast).
   - `i.etsystatic.com` → `...-sbd.edgesuite.net` → `a520.b.akamai.net` →
-    `23.45.123.{164,211}` (Akamai shared edge).
+    `23.45.123.{164,211}` (Akamai shared edge) at the time of this pass's
+    first check. **Re-checked during PR review and it had moved to Fastly**
+    (`h3.etsy.map.fastly.net`, same as `www.etsy.com`) — Etsy multi-CDNs
+    this name, consistent with the standing "a `dig` snapshot is a SAMPLE,
+    not the host's IP set" lesson (#2762). Either way it's the same Class 2
+    shared-edge trade; `etsy.yml`'s comment says so rather than naming one
+    CDN.
   - `v.etsystatic.com` → `...-sbd.edgekey.net` → `e90671.b.akamaiedge.net` →
     `23.194.127.{167,183}` (Akamai shared edge, different distribution).
   - `dm.etsy.com` → `dualstack.etsy.map.fastly.net` → `199.232.65.224`
-    (Fastly). A direct `curl` returns a bare Cloudflare-branded 404 with no
-    Etsy content (`server: cloudflare`, title "Not Found") — inconsistent
-    with the Fastly `dig` result in a way this pass didn't chase further,
-    but either way it served nothing Etsy-branded and carried **zero**
+    (Fastly). A direct `curl` returns a 404 with no Etsy content and a
+    `server: cloudflare` header — but the `via: 1.1 varnish` and
+    `x-served-by: cache-den-…` headers on the same response show Fastly
+    actually served it (caught on review); `server: cloudflare` is just a
+    misleading/wrong header value, not a second CDN in the chain. Either
+    way it served nothing Etsy-branded and carried **zero**
     `proportionalSeconds` in the Step 1 sweep. Excluded from the host-set.
   - Bare `etsy.com` apex → Fastly `151.101.x.224` (shared anycast, not used
     for browsing anyway — `www.` is what the traffic hits).
