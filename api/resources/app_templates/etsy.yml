@@ -37,11 +37,11 @@ icon_type: url
 # apex would suffix-match all of these.
 #
 # `dm.etsy.com` (seen alongside www.etsy.com in the Kid Laptop's
-# recent-apexes cluster) is excluded too: a direct fetch returns a bare
-# Cloudflare 404 with no Etsy content, and it carried zero time in the
-# usage-by-app orphan sweep — looks like a tracking/marketing-automation
-# relay, not browsable content, so it would add collateral with no
-# attribution benefit.
+# recent-apexes cluster) is excluded too: a direct fetch returns a bare 404
+# served by Fastly despite a misleading `server: cloudflare` header, with no
+# Etsy content, and it carried zero time in the usage-by-app orphan sweep —
+# looks like a tracking/marketing-automation relay, not browsable content,
+# so it would add collateral with no attribution benefit.
 #
 # Klarna (js.klarna.com / x.klarnacdn.net / na.klarnaevt.com), seen in the
 # same sweep, is checkout-widget collateral from this same Etsy use, not a

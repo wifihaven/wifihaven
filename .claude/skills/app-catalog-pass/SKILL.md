@@ -290,10 +290,23 @@ above is now wrong, fix the step too — don't just log around it.
   low-time subdomain found alongside a real app's traffic (`dm.etsy.com`,
   seen in the same `recent-apexes` cluster as `www.etsy.com`) is worth one
   `curl` even when the time-weighted sweep already shows it at zero: the
-  response (a bare Cloudflare-branded 404 with no Etsy content) actively
-  confirmed it carries no content, rather than leaving it an unexplained
-  gap in the write-up. Don't skip the fetch just because the orphan-hosts
-  number already settled the disposition.
+  response (a bare 404 with no Etsy content) actively confirmed it carries
+  no content, rather than leaving it an unexplained gap in the write-up.
+  Don't skip the fetch just because the orphan-hosts number already
+  settled the disposition. **Caught by independent review: the response's
+  `server: cloudflare` header is misleading** — the `via: 1.1 varnish` and
+  `x-served-by: cache-den-…` headers on the SAME response show Fastly
+  actually served it (matching the Fastly `dig` result for the hostname).
+  Check the full header set, not just `server:`, before calling a result
+  inconsistent with a `dig`.
+- **2026-12-14 (#3046)** — **Caught by independent review, re-checking a
+  dig from the same pass days later: `i.etsystatic.com` had moved from
+  Akamai to Fastly** between this pass's first check and the PR review.
+  Confirms the #2762 "a `dig` snapshot is a SAMPLE" lesson applies across
+  a review cycle, not just across devices/subdomains within one pass —
+  don't name a specific CDN in a template comment when the claim is only
+  "this is a Class 2 shared-edge host," which doesn't change if the CDN
+  behind it rotates.
 - **2026-12-07 (#3028)** — **GOT THIS WRONG IN THE FIRST DRAFT, caught by
   independent review: widening an "allow carve-out" template's host-set is
   not the same move as widening an ordinary app's host-set, because the
