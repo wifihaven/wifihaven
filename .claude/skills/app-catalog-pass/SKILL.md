@@ -262,6 +262,38 @@ above is now wrong, fix the step too — don't just log around it.
 
 ## Learnings log (newest first)
 
+- **2026-12-14 (#3046)** — **A `curl: (56) Recv failure: Connection reset by
+  peer` on exactly one `recent-apexes` call, in an otherwise-healthy
+  sequential sweep, is a single transient hiccup — check `/api/health`,
+  then retry just that one call, rather than re-running the whole sweep or
+  treating it as a sign of the #2965 connection-pool-exhaustion failure
+  mode.** `/api/health` returned `{"status":"ok"}` immediately after, and
+  the lone retry of the Kid Laptop pull succeeded cleanly (106 items). The
+  #2965 incident is about PARALLEL fan-out exhausting the pool; a single
+  reset mid-sequential-loop is ordinary network flakiness and doesn't call
+  the incident's diagnosis into question.
+- **2026-12-14 (#3046)** — **A bare apex can be a dead end in more than one
+  direction at once, and each one needs its own `dig` — don't stop checking
+  siblings once you've found one disqualifying example.** `etsy.com`'s
+  siblings hit three DIFFERENT disqualifying shapes in one pass:
+  `help.etsy.com` is a third-party platform (Zendesk) with no Etsy IP at
+  all; `careers.etsy.com` lands on the exact `99.84.118.x` CloudFront `/24`
+  already flagged by `arduino.yml`/`instructables.yml`; `blog.`/`status.`/
+  `support.etsy.com` sit on bare, unbranded GCP IPs with no distinguishing
+  signature. Any ONE of these alone would be enough to exclude the bare
+  apex (per the `codehs.com`/`canva.com` precedent), but check all the
+  likely siblings (`blog.`, `status.`, `help.`, `support.`, `careers.`)
+  before writing the exclusion rationale — a single `dig` hit doesn't tell
+  you whether the others are clean too, and a future reader may want to
+  know which specific siblings forced the call.
+- **2026-12-14 (#3046)** — Reconfirmed that a direct fetch of a thin,
+  low-time subdomain found alongside a real app's traffic (`dm.etsy.com`,
+  seen in the same `recent-apexes` cluster as `www.etsy.com`) is worth one
+  `curl` even when the time-weighted sweep already shows it at zero: the
+  response (a bare Cloudflare-branded 404 with no Etsy content) actively
+  confirmed it carries no content, rather than leaving it an unexplained
+  gap in the write-up. Don't skip the fetch just because the orphan-hosts
+  number already settled the disposition.
 - **2026-12-07 (#3028)** — **GOT THIS WRONG IN THE FIRST DRAFT, caught by
   independent review: widening an "allow carve-out" template's host-set is
   not the same move as widening an ordinary app's host-set, because the

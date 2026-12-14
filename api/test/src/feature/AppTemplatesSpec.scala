@@ -237,6 +237,8 @@ object AppTemplatesSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres
           "microsoft-rewards",
           // #3028: weekly app-catalog pass — Bing's own search + Rewards surface
           "bing",
+          // #3046: weekly app-catalog pass — Etsy host-set gap
+          "etsy",
         )
         val slugs    = templates.map(_.slug.value).toSet
         assertTrue(slugs == expected) &&
