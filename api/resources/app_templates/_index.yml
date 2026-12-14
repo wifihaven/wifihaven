@@ -143,3 +143,6 @@ slugs:
   # #3028: the Bing app's own search + Rewards surface, kept separate from
   # microsoft-rewards (a narrow sign-in carve-out, not a usage bucket).
   - bing
+  # #3046: weekly app-catalog pass (see evidence/classification-3046.md) —
+  # Etsy, a host-set gap found via the usage-by-app orphanHosts sweep.
+  - etsy

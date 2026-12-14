@@ -1,0 +1,55 @@
+slug: etsy
+name: Etsy
+icon: "https://icons.duckduckgo.com/ip3/etsy.com.ico"
+icon_type: url
+# Weekly app-catalog pass (#3046). Etsy — the handmade/craft marketplace.
+# Found via the time-weighted usage-by-app orphanHosts sweep: www.etsy.com
+# carried 1,130 proportional seconds / 1,050 presence seconds on 2026-12-10
+# alone for profile 7 (Octavius) — a single sustained ~19min browsing
+# session, not a pixel load. Aggregated across the kid-device 30-day
+# recent-apexes sample, etsy.com + etsystatic.com total ~196MB/563 hits
+# across Octavius iPad and Kid Laptop (profileId null, same "device name is
+# as good a signal as current profile assignment" pattern as #2998's Kid
+# Laptop finding).
+#
+# Host-set is the three OBSERVED subdomains, not either bare apex:
+#
+#   www.etsy.com       — the marketplace site itself. Resolves via
+#     `h3.etsy.map.fastly.net` (Fastly shared anycast, 199.232.67.x) — Class 2
+#     latent shared-CDN risk, the ordinary accepted trade (same class as
+#     `kastatic.org`/`jtvnw.net`).
+#   i.etsystatic.com    — listing photo CDN.
+#   v.etsystatic.com    — listing video CDN.
+#     Etsy multi-CDNs these: at authoring time `i.etsystatic.com` resolved via
+#     Fastly (`h3.etsy.map.fastly.net`, same as `www.etsy.com`) and
+#     `v.etsystatic.com` via Akamai's shared edge (`*.edgekey.net` ->
+#     `*.akamaiedge.net`, 23.194.127.x) — either way, Class 2 shared-edge
+#     trade, same as `www.etsy.com` below. Don't assume which CDN a given
+#     name is on without re-checking; Etsy can and does move them.
+#
+# Bare `etsy.com` and `etsystatic.com` apexes are deliberately EXCLUDED
+# (the codehs.com / canva.com precedent): their own siblings land on
+# unrelated third-party platforms, not Etsy's own infra —
+# `help.etsy.com` is Zendesk, `careers.etsy.com` is a CloudFront
+# distribution on the EXACT 99.84.118.x pool `arduino.yml`/`instructables.yml`
+# already exclude bare apexes over, and `blog.`/`status.`/`support.etsy.com`
+# sit on bare GCP IPs with no Etsy-specific signature. Listing either bare
+# apex would suffix-match all of these.
+#
+# `dm.etsy.com` (seen alongside www.etsy.com in the Kid Laptop's
+# recent-apexes cluster) is excluded too: a direct fetch returns a bare 404
+# served by Fastly despite a misleading `server: cloudflare` header, with no
+# Etsy content, and it carried zero time in the usage-by-app orphan sweep —
+# looks like a tracking/marketing-automation relay, not browsable content,
+# so it would add collateral with no attribution benefit.
+#
+# Klarna (js.klarna.com / x.klarnacdn.net / na.klarnaevt.com), seen in the
+# same sweep, is checkout-widget collateral from this same Etsy use, not a
+# kids app in its own right — deliberately left out, consistent with the
+# ads.yml/blocklist-pass division of labor for third-party payment/ad SDKs.
+#
+# #1983 overlap check: no host below appears on any curated blocklist.
+hosts:
+  - www.etsy.com
+  - i.etsystatic.com
+  - v.etsystatic.com
