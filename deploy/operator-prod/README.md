@@ -283,8 +283,10 @@ says how to confirm it.
    `.env`. Leave email off until step 2: the update timer restarts the API
    with the new `.env` within 5 minutes, and Render is still sending.
 2. In the window: stop the Render API, take a final `pg_dump`, restore it here
-   (stop the API first, drop and recreate the DB, set
-   `WIFIHAVEN_EMAIL_ENABLED=true` in `.env`, restore, start).
+   (`sudo systemctl stop wifihaven-update.timer` so an update can't restart
+   the API mid-restore, stop the API, drop and recreate the DB, set
+   `WIFIHAVEN_EMAIL_ENABLED=true` in `.env`, restore, start, then
+   `sudo systemctl start wifihaven-update.timer`).
 3. Set `api_prod_origin = "tunnel"` in `infra/cloudflare/terraform.tfvars` and
    merge. CI's apply repoints `api.wifihaven.net` at the tunnel (proxied), and
    from the next merge on CD's `Deploy production` job skips the Render hook and
