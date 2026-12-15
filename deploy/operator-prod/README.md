@@ -78,7 +78,13 @@ from the dev stack (compose project `wifihaven`).
    sudo mkdir -p /etc/systemd/system/wifihaven-update.timer.d
    printf '[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=5min\n' | sudo tee /etc/systemd/system/wifihaven-update.timer.d/interval.conf
    sudo systemctl daemon-reload && sudo systemctl enable --now wifihaven-update.timer
+   systemctl list-timers wifihaven-update.timer
    ```
+
+   If `list-timers` shows no next run (seen on this box in Dec 2026, after
+   replacing a dev-stack unit of the same name), start the service once with
+   `sudo systemctl start wifihaven-update.service`; the timer then counts its
+   5 minutes from that run.
 
    If the dev stack on this box also has a `wifihaven-update` unit, retire it
    first; there is one unit name per host.
