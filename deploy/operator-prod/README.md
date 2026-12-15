@@ -189,8 +189,11 @@ The open question from #3024's Sizing is disk I/O: the Crucial P3 is QLC, it was
 fully stalled ~30% of the time during one Plex transcode, and prod Postgres
 writes continuously. CPU, RAM and disk space are not in doubt. Run all of this
 with the home stack on `api-home`, `WIFIHAVEN_ENV=production-home` in `.env`
-(so its Loki logs don't mix with real prod; `WIFIHAVEN_ENV` labels logs only), and a test router pointed
-at `https://api-home.wifihaven.net`.
+(so its Loki logs don't mix with real prod; `WIFIHAVEN_ENV` labels logs only),
+`WIFIHAVEN_EMAIL_ENABLED=false` (the home copy runs the hourly beta-flip job,
+`BetaFlipJob` in `api/src/billing/FlipService.scala`, against a copy of prod's
+DB while Render still runs it, so with email on customers get every notice
+twice), and a test router pointed at `https://api-home.wifihaven.net`.
 
 **1. Baseline (30 min, Plex idle).** Record the numbers below once with nothing
 transcoding, so the soak has something to compare against.
@@ -283,9 +286,13 @@ says how to confirm it.
 ## Cut over
 
 1. Set `WIFIHAVEN_ENV=production` and `WIFIHAVEN_METRICS_ENV_LABEL=prod` in
-   `.env`.
+   `.env`. Leave email off until step 2: the update timer restarts the API
+   with the new `.env` within 5 minutes, and Render is still sending.
 2. In the window: stop the Render API, take a final `pg_dump`, restore it here
-   (stop the API first, drop and recreate the DB, restore, start).
+   (`sudo systemctl stop wifihaven-update.timer` so an update can't restart
+   the API mid-restore, stop the API, drop and recreate the DB, set
+   `WIFIHAVEN_EMAIL_ENABLED=true` in `.env`, restore, start, then
+   `sudo systemctl start wifihaven-update.timer`).
 3. Set `api_prod_origin = "tunnel"` in `infra/cloudflare/terraform.tfvars` and
    merge. CI's apply repoints `api.wifihaven.net` at the tunnel (proxied), and
    from the next merge on CD's `Deploy production` job skips the Render hook and
