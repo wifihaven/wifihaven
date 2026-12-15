@@ -279,10 +279,12 @@ says how to confirm it.
 
 ## Cut over
 
-1. Set `WIFIHAVEN_ENV=production`, `WIFIHAVEN_METRICS_ENV_LABEL=prod` and
-   `WIFIHAVEN_EMAIL_ENABLED=true` in `.env`.
+1. Set `WIFIHAVEN_ENV=production` and `WIFIHAVEN_METRICS_ENV_LABEL=prod` in
+   `.env`. Leave email off until step 2: the update timer restarts the API
+   with the new `.env` within 5 minutes, and Render is still sending.
 2. In the window: stop the Render API, take a final `pg_dump`, restore it here
-   (stop the API first, drop and recreate the DB, restore, start).
+   (stop the API first, drop and recreate the DB, set
+   `WIFIHAVEN_EMAIL_ENABLED=true` in `.env`, restore, start).
 3. Set `api_prod_origin = "tunnel"` in `infra/cloudflare/terraform.tfvars` and
    merge. CI's apply repoints `api.wifihaven.net` at the tunnel (proxied), and
    from the next merge on CD's `Deploy production` job skips the Render hook and
