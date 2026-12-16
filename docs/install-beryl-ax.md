@@ -14,10 +14,11 @@ This doc covers everything you do to the box before and around the generic
 network, tethering a phone, and enrolling it in a household
 that already has a home router.
 
-> **Status (2026-12-16).** Flashing OpenWrt 25.12.6, the WifiHaven agent install,
-> enrollment on the production API, and the router's own Wi-Fi are verified on
-> one GL-MT3000. Phone tethering (§3) is configured as described but has
-> **not been verified with a phone yet**.
+> **Status (2026-12-16).** Verified on one GL-MT3000 with an iPhone: flashing
+> OpenWrt 25.12.6, the router's own Wi-Fi, the WifiHaven agent install and
+> enrollment on the production API, USB tethering, hotspot tethering, and
+> failover between them. Android USB tethering is set up the same way but hasn't
+> been tested yet.
 
 > **Flash vanilla OpenWrt first.** Like every GL.iNet router, the Beryl AX ships
 > GL.iNet's own forked firmware, which is not a verified agent target
@@ -177,8 +178,6 @@ apk add luci luci-ssl \
 
 ## 3. Phone tethering
 
-> **Not yet verified with a phone** (see the status note at the top).
-
 The router can use three uplinks. When more than one is connected, the lowest
 `metric` wins: USB tethering first, then the WAN cable, then Wi-Fi.
 
@@ -209,7 +208,6 @@ uci commit firewall
 
 uci set travelmate.global.trm_enabled='1'
 uci set travelmate.global.trm_iface='trm_wwan'
-uci set travelmate.global.trm_radio='radio1'
 uci commit travelmate
 
 /etc/init.d/usbmuxd enable && /etc/init.d/usbmuxd start
@@ -219,15 +217,43 @@ uci commit travelmate
 ```
 
 **USB tethering.** Turn on the phone's hotspot (iPhone: Personal Hotspot;
-Android: USB tethering), plug the phone into the router's USB-A port, and on an
-iPhone tap **Trust** when asked. The router gets an address from the phone on
-`iphonewan` or `usbwan`. Check with `ifstatus iphonewan` or `ifstatus usbwan`.
+Android: USB tethering) and plug the phone into the router's USB-A port. The
+router gets an address from the phone on `iphonewan` or `usbwan`. Check with
+`ifstatus iphonewan` or `ifstatus usbwan`.
+
+An iPhone has to trust the router once before it shares its connection over
+USB. The Trust prompt doesn't appear by itself: unlock the phone, then on the
+router run
+
+```sh
+idevicepair pair
+```
+
+Until the phone is unlocked, the command fails with "a passcode is set"; run it again.
+When "Trust This Computer?" appears, tap **Trust** and enter the passcode, and
+`idevicepair pair` reports `SUCCESS`. The pairing record is saved in
+`/etc/lockdown`, so it survives reboots; pair each tethering phone once.
+If `iphonewan` is still down right after the first pairing, run `ifup iphonewan`.
+
+Verified with an iPhone: after pairing, `iphonewan` got `172.20.10.3` and the
+default route moved to `eth2` (metric 10), with the hotspot Wi-Fi uplink kept as
+the backup route (metric 30). Unplugging the phone moved the default route to
+the hotspot right away, and plugging it back in moved it back to USB within
+about 30 seconds, with no manual steps.
 
 **Wi-Fi tethering.** Turn on the phone's hotspot, then in LuCI open
 **Services → Travelmate → Wireless Stations**, scan, and add the hotspot with
 its password. Travelmate connects to it and falls back between saved networks
-on its own. Using the 5 GHz radio as the uplink moves the router's own 5 GHz
-network to the hotspot's channel; that's expected.
+on its own. On an iPhone, turn on **Maximize Compatibility** under Personal
+Hotspot so the hotspot is on 2.4 GHz, and add it on the 2.4 GHz radio
+(`radio0`). That keeps the 5 GHz band free for the devices in the car. Don't
+set `trm_radio`: it limits Travelmate to one radio, and an uplink saved on the
+other radio then never connects.
+
+Verified with an iPhone hotspot: from a cold start, Travelmate connected in
+about 30 seconds, `trm_wwan` got `172.20.10.2`, and the default route moved to
+`phy0-sta0`. Check with `/etc/init.d/travelmate status` (expect
+`connected, net ok/100`) and `ip route | grep default`.
 
 ## 4. Install WifiHaven
 
@@ -274,6 +300,27 @@ apk add -u uhttpd uhttpd-mod-ubus uhttpd-mod-lua
 /etc/init.d/uhttpd restart
 /etc/init.d/uhttpd status   # expect: running
 ```
+
+## 6. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| The travel router has no internet while plugged into your home network. | Your home router's WifiHaven agent is blocking it as an unmanaged device. Assign the travel router to an unrestricted profile in the app (§2.3). |
+| Your laptop loses internet while it's plugged into the travel router during setup. | The laptop is sending all its traffic through the travel router, which has no internet yet. Unplug the laptop once you can reach the router another way (for example over its WAN address from the home network), or finish §2.3 first. |
+| LuCI shows the WifiHaven block page, or the browser says "connection refused". | The laptop is unassigned on this router, so it's blocked and its web traffic is redirected ([#3052](https://github.com/wifihaven/wifihaven/issues/3052)). "Refused" means the block page itself is down too (§5.1). Assign the laptop to a profile, or use `ssh -L 8080:127.0.0.1:80 root@192.168.20.1` and open `http://localhost:8080`. |
+| SSH logs in without asking for the root password. | Your SSH key is in `/etc/dropbear/authorized_keys`, so key login wins. The password is still required for LuCI and for machines without the key. |
+| Travelmate says `not connected` and never connects to the hotspot. | `trm_radio` limits Travelmate to one radio and the uplink is saved on the other. Remove it with `uci delete travelmate.global.trm_radio; uci commit travelmate; /etc/init.d/travelmate restart`. |
+| The iPhone hotspot doesn't appear in the 2.4 GHz scan. | Turn on **Maximize Compatibility** under Personal Hotspot and keep the Personal Hotspot screen open while scanning. |
+
+## 7. Using a different travel router
+
+This setup is verified only on the GL-MT3000, but it should work on any travel
+router that runs vanilla OpenWrt and has enough free flash for the packages in
+§2.3 and the agent (about 8 MB of the overlay on the GL-MT3000). Only the flash
+procedure (§1) and the interface names in §3 should change per model. To find
+the USB uplink's name, run `ls /sys/class/net` with the phone plugged in, and use
+that name as the `device` of `usbwan` or `iphonewan`. Everything from §4 on
+should be the same.
 
 ## Recovery if the flash fails
 

@@ -137,9 +137,16 @@
           >.
         </p>
         <p>
-          We’ve tested the flash, the agent install and the router’s own Wi-Fi on a real Beryl AX.
-          Phone tethering is set up as described but hasn’t been tried with a phone yet; the full
-          install doc will say once it has.
+          We’ve tested phone tethering on a real Beryl AX with an iPhone, over the USB cable and
+          over the hotspot. With both set up, the router uses the cable and switches to the hotspot
+          on its own if you unplug it. Android USB tethering is set up the same way, but we haven’t
+          tested it yet.
+        </p>
+        <p>
+          The first time you connect an iPhone by cable, it has to trust the router once: unlock the
+          phone, run <code>idevicepair pair</code> on the router, and tap <strong>Trust</strong>. For
+          the hotspot, turn on <strong>Maximize Compatibility</strong> under Personal Hotspot so it
+          shows up on 2.4 GHz.
         </p>
         <div class="callout">
           <strong>Your home router may block it.</strong> If your household blocks unmanaged
