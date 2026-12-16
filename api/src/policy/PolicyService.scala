@@ -114,23 +114,13 @@ trait PolicyService {
       dailyLimitsApply: Boolean,
   ): Task[PolicyDecision]
 
-  /**
-   * [[decideDetailed]] with daily limits applying — every caller but a router's own `/decision`.
-   */
-  final def decideDetailed(
-      household: HouseholdId,
-      mac: String,
-      hostname: String,
-  ): Task[PolicyDecision] =
-    decideDetailed(household, mac, hostname, dailyLimitsApply = true)
-
   /** The wire verdict alone — the router-facing projection of [[decideDetailed]]. */
   final def decide(
       household: HouseholdId,
       mac: String,
       hostname: String,
   ): Task[RouterDecisionResponse] =
-    decideDetailed(household, mac, hostname).map(_.response)
+    decideDetailed(household, mac, hostname, dailyLimitsApply = true).map(_.response)
 
   /** #3050: the router's own `/decision` verdict, honouring its `dailyLimitsApply`. */
   final def decideFor(router: Router, mac: String, hostname: String): Task[RouterDecisionResponse] =
@@ -1829,13 +1819,6 @@ object PolicyService {
   // ── #1379: per-app schedules ──────────────────────────────────────────────
 
   /**
-   * The daily-cap-exhausted condition the AllowedDuring carve gate (§4.1, §5) keys off — computed
-   * directly from `ProfileDayState` (used / limit / extensions), independent of the collapsed
-   * `blockReason`. This matters because when schedule downtime and cap exhaustion coincide,
-   * `blockReason` reports `Schedule` (higher precedence) yet the budget is still exhausted, so the
-   * gate must read the raw cap condition, not the reason.
-   */
-  /**
    * #3050: `state` as a router with daily limits switched off sees it — the profile's daily limit
    * lifted, exactly as if none were configured (`dailyLimitMinutes = None`, never exhausted,
    * #1627). A whole-MAC `TimeLimit` block is lifted with it. Pause and schedule blocks outrank
@@ -1857,6 +1840,13 @@ object PolicyService {
     )
   }
 
+  /**
+   * The daily-cap-exhausted condition the AllowedDuring carve gate (§4.1, §5) keys off — computed
+   * directly from `ProfileDayState` (used / limit / extensions), independent of the collapsed
+   * `blockReason`. This matters because when schedule downtime and cap exhaustion coincide,
+   * `blockReason` reports `Schedule` (higher precedence) yet the budget is still exhausted, so the
+   * gate must read the raw cap condition, not the reason.
+   */
   def dailyCapExhausted(state: ProfileDayState): Boolean =
     state.dailyLimitMinutes.exists(lim => state.usedMinutes >= lim + state.extensionMinutes)
 

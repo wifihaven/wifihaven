@@ -350,8 +350,9 @@ same reads (`PolicySnapshots`): `standard`, and `withoutDailyLimits`, in which
 every profile's day state goes through `PolicyService.withoutDailyLimit`
 (daily limit lifted as if unconfigured, so no `TimeLimit` whole-MAC block).
 The REST poll (`snapshotFor(router)`), the ws push (the registry picks each
-connected router's variant) and `/api/router/decision` (`decideFor`) all serve
-the router its own variant. Pause, schedules, app rules and per-app / group
+connected router's variant), `/api/router/decision` (`decideFor`) and the block
+page (`GET /api/blocked`, via the `bpt` token's router) all use the router's own
+variant. Pause, schedules, app rules and per-app / group
 budgets are unchanged on it, and **minutes used on such a router still count
 toward the profile's daily total** (decided 2026-12). The wire shape is
 unchanged: the router never learns which variant it got or why.

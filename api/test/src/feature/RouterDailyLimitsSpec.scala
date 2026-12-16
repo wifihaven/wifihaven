@@ -9,8 +9,10 @@ import wifihaven.shared.*
 import wifihaven.shared.types.*
 import wifihaven.shared.Clock.TestClock
 import wifihaven.testinfra.*
+import doobie.implicits.*
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres
 import zio.{Clock as _, *}
+import zio.interop.catz.*
 import zio.http.*
 import zio.json.*
 import zio.test.*
@@ -25,7 +27,8 @@ import java.time.{LocalDate, ZoneOffset}
  *
  * Runs at [[TestClock.schoolDayAfternoon]] (Mon 2025-01-06 14:00 UTC), outside the kids' bedtime.
  */
-object RouterDailyLimitsSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres & Clock] {
+object RouterDailyLimitsSpec
+    extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres & Clock & doobie.Transactor[Task]] {
 
   override val bootstrap =
     TestDatabase.layer ++ TestLayers.withClock(TestClock.schoolDayAfternoon)
@@ -54,6 +57,16 @@ object RouterDailyLimitsSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPos
       ar    <- ZIO.service[AppRepo]
       clock <- ZIO.service[Clock]
     } yield PolicyServiceLive(pr, hsr, tlr, atlr, dr, blr, trr, er, ar, clock): PolicyService
+
+  private def newHousehold(name: String): ZIO[doobie.Transactor[Task], Throwable, HouseholdId] =
+    ZIO
+      .serviceWithZIO[doobie.Transactor[Task]] { xa =>
+        sql"INSERT INTO households(name, slug) VALUES($name, $name) RETURNING id"
+          .query[Long]
+          .unique
+          .transact(xa)
+      }
+      .map(HouseholdId(_))
 
   /** An enrolled router with a known bearer token. */
   private def seedRouter(name: String, token: String): ZIO[RouterRepo, Throwable, RouterId] =
@@ -144,6 +157,30 @@ object RouterDailyLimitsSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPos
       Request
         .patch(URL.decode(s"/api/admin/routers/${id.value}").toOption.get, Body.fromString(body))
         .addHeader(Header.Authorization.Bearer(adminToken)),
+    )
+
+  private def blockPage(routes: Routes[Any, Response], rid: RouterId): Task[BlockedInfoResponse] = {
+    val bpt = BlockPageToken.mint(TestLayers.TestBlockPageSecret, rid)
+    val url = URL.decode(s"/api/blocked?mac=$kidMac&host=porn.example.com&bpt=$bpt").toOption.get
+    routes
+      .runZIO(Request.get(url))
+      .flatMap(_.body.asString)
+      .flatMap(b =>
+        ZIO.fromEither(b.fromJson[BlockedInfoResponse]).mapError(new RuntimeException(_)),
+      )
+  }
+
+  private def assembled(profile: Profile, limit: Option[Int], usedSeconds: Long): ProfileDayState =
+    TimeStatusService.assemble(
+      profile,
+      Nil,
+      limit,
+      Nil,
+      usedSeconds,
+      0,
+      today,
+      TestClock.schoolDayAfternoon.toInstant(ZoneOffset.UTC),
+      Map.empty,
     )
 
   def spec = suite("RouterDailyLimitsSpec (#3050)")(
@@ -282,6 +319,63 @@ object RouterDailyLimitsSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPos
         missing.status == Status.NotFound,
         noAuth.status == Status.Unauthorized,
       )
+    },
+    test("block page on the car router explains a category block, not the daily limit") {
+      // Over the daily cap, on the car router, opening a category-blocked host: the car router drops
+      // it for the CATEGORY, so the page must say so rather than "daily time limit reached".
+      for {
+        _              <- cleanDb
+        (_, home, car) <- seedKidAtCap
+        blr            <- ZIO.service[BlocklistRepo]
+        _              <- blr.insertBatch(List(("porn.example.com", "adult")))
+        ps             <- makePolicyService
+        rr             <- ZIO.service[RouterRepo]
+        routes = BlockedRoutes.routes(
+          ps,
+          blr,
+          BlockPageHouseholdLive(TestLayers.TestBlockPageSecret, rr),
+          RateLimiter.allowAll,
+          RateLimiter.allowAll,
+        )
+        carPage  <- blockPage(routes, car)
+        homePage <- blockPage(routes, home)
+      } yield assertTrue(
+        carPage.blocked,
+        carPage.reasonClass.contains("category"),
+        homePage.reasonClass.contains("time_limit"),
+      )
+    },
+    test("withoutDailyLimit agrees with TimeStatusService.assemble run with no daily limit") {
+      // Pins the one-definition claim: lifting the limit from an assembled state must equal
+      // assembling with no limit at all, for paused and unpaused profiles, under and over the cap.
+      for {
+        _   <- cleanDb
+        pr  <- ZIO.service[ProfileRepo]
+        kid <- TestLayers.seedKidsProfile(pr)
+        p   <- pr.findById(kid).someOrFailException
+        cases = for {
+          prof <- List(p, p.copy(paused = true))
+          used <- List(10L * 60, 90L * 60)
+        } yield (
+          PolicyService.withoutDailyLimit(assembled(prof, Some(60), used)),
+          assembled(prof, None, used),
+        )
+      } yield assertTrue(cases.forall { case (lifted, none) => lifted == none })
+    },
+    test("PATCH on another household's router is a 404 and changes nothing") {
+      for {
+        _          <- cleanDb
+        hhB        <- newHousehold("other-hh")
+        rr         <- ZIO.service[RouterRepo]
+        theirs     <- rr.create("their-gw", Sha256Hex.unsafe("f" * 64), hhB)
+        auth       <- makeAuth
+        adminLogin <- auth.login("admin", "changeme")
+        ps         <- makePolicyService
+        reg        <- RouterWsRegistry.make((_, _) => ZIO.unit)
+        admin = AdminRouterSettingsRoutes.routes(auth, rr, ps, reg)
+        resp <- patchRouter(admin, adminLogin.token.value, theirs, """{"dailyLimitsApply":false}""")
+        row  <- rr.findById(theirs).someOrFailException
+      } yield assertTrue(resp.status == Status.NotFound, row.dailyLimitsApply)
     },
     test("setDailyLimitsApply is scoped to the household") {
       for {

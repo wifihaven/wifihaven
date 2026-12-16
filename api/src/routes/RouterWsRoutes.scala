@@ -88,6 +88,21 @@ object RouterWsRoutes {
               // socket down — log and carry on; the router still gets the next push-on-change and can
               // fall back to the REST poll.
               registry.register(router.id, router.householdId, channel, router.dailyLimitsApply) *>
+                // #3050: re-read the flag AFTER registering. A PATCH that landed between this
+                // router's auth read and its register updated the registry before this entry
+                // existed, so without the re-read it would keep the stale variant until reconnect.
+                // The PATCH writes the DB before it touches the registry, so a read after register
+                // always sees it.
+                routerRepo
+                  .findById(router.id)
+                  .flatMap(r =>
+                    ZIO.foreachDiscard(r)(r =>
+                      registry.setDailyLimitsApply(r.id, r.dailyLimitsApply),
+                    ),
+                  )
+                  .catchAllCause(c =>
+                    ZIO.logWarningCause(s"router ws: flag re-read failed router=${router.id}", c),
+                  ) *>
                 ZIO.logInfo(s"router ws: connected router=${router.id}") *>
                 policy
                   // #2107: first-policy push is scoped to the router's household (same scoping as the

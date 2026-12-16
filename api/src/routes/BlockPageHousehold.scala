@@ -69,17 +69,25 @@ object BlockPageHousehold {
   enum Resolution {
     // The case params are `hh`, not `household`, so they don't collide with the `household`
     // accessor below — which is the one every caller uses.
-    case FromToken(hh: HouseholdId)
+    // #3050: `dailyLimitsApply` is the named router's own flag, so the block page explains a block
+    // with the same policy variant that router enforces.
+    case FromToken(hh: HouseholdId, dailyLimitsApply: Boolean)
     case Fallback(hh: HouseholdId)
 
     def household: HouseholdId = this match {
-      case FromToken(h) => h
-      case Fallback(h)  => h
+      case FromToken(h, _) => h
+      case Fallback(h)     => h
     }
 
     def fromToken: Boolean = this match {
-      case FromToken(_) => true
-      case Fallback(_)  => false
+      case FromToken(_, _) => true
+      case Fallback(_)     => false
+    }
+
+    /** #3050: whether daily limits apply on the router behind this request (true on fallback). */
+    def routerDailyLimitsApply: Boolean = this match {
+      case FromToken(_, d) => d
+      case Fallback(_)     => true
     }
   }
 
@@ -138,7 +146,8 @@ final class BlockPageHouseholdLive(secret: String, routerRepo: RouterRepo)
               .logError(s"block-page household lookup failed: ${e.getMessage}")
               .as(fallback),
         {
-          case Some(router) => outcome("token").as(Resolution.FromToken(router.householdId))
+          case Some(router) =>
+            outcome("token").as(Resolution.FromToken(router.householdId, router.dailyLimitsApply))
           case None         =>
             outcome("unknown_router") *>
               ZIO

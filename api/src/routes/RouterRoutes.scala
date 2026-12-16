@@ -369,6 +369,8 @@ object AdminRouterSettingsRoutes {
                   _ <- routerRepo
                     .setDailyLimitsApply(uid, claims.hh, v)
                     .mapError(ApiError.Db(_))
+                    // deleted between the read above and this write
+                    .filterOrFail(identity)(ApiError.NotFound("Router not found"))
                   // The household's snapshots do not move — only which variant THIS router is
                   // served — so no ETag moves and `invalidate` would push nothing. The REST poll
                   // picks the new variant up on its next request (the router is re-read per
