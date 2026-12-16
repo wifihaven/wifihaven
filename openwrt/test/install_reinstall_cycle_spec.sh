@@ -269,6 +269,15 @@ set -eu
 info() { printf 'info: %s\n' "$*"; }
 err()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 sysctl() { printf 'sysctl %s\n' "$*" >> "$SIM_LOG"; }
+# #3053: the self-check probes the live block-page listener with curl. A
+# listener that is up answers (exit 0); a crash-looping one refuses the
+# connection (curl exit 7). SIM_LISTENER=down models the crash loop.
+curl() {
+  printf 'curl %s\n' "$*" >> "$SIM_LOG"
+  [ "${SIM_LISTENER:-up}" = up ] && return 0
+  return 7
+}
+sleep() { :; }
 uci() {
   _q=0
   [ "${1:-}" = "-q" ] && { _q=1; shift; }
@@ -445,6 +454,29 @@ DECOY
 out=$(run_sim 'post_install_self_check' || printf 'SELFCHECK-FAILED')
 assert_selfcheck_fails "#2554 self-check is not satisfied by an unrelated uhttpd listener" \
   "$out" "127.0.0.1:8081"
+
+# --- Scenario H (#3053): the UCI config is right but nothing is listening ---
+# On OpenWrt 25.12.6 the agent's uhttpd-mod-lua dependency pulled a newer
+# module than the image's uhttpd binary, and the block-page instance
+# crash-looped. The UCI config named both listeners, so the old self-check
+# passed and the install reported success with the block page down.
+new_fake_root listener-down present present
+out=$(run_sim 'SIM_LISTENER=down; post_install_self_check' || printf 'SELFCHECK-FAILED')
+assert_selfcheck_fails "#3053 self-check fails when the block-page listener is configured but not answering" \
+  "$out" "not answering on 127.0.0.1:8081"
+assert_selfcheck_fails "#3053 self-check names the TLS listener when it is not answering" \
+  "$out" "not answering on 127.0.0.1:8443"
+
+new_fake_root listener-up present present
+run_sim 'post_install_self_check' >/dev/null 2>&1 || true
+grep -q 'curl .*http://127\.0\.0\.1:8081/' "$FR/sim.log" \
+  && check "#3053 self-check probes the live HTTP listener at 127.0.0.1:8081" ok \
+  || check "#3053 self-check probes the live HTTP listener at 127.0.0.1:8081" \
+           "no curl probe of http://127.0.0.1:8081/ in: $(cat "$FR/sim.log")"
+grep -q 'curl .*https://127\.0\.0\.1:8443/' "$FR/sim.log" \
+  && check "#3053 self-check probes the live TLS listener at 127.0.0.1:8443" ok \
+  || check "#3053 self-check probes the live TLS listener at 127.0.0.1:8443" \
+           "no curl probe of https://127.0.0.1:8443/ in: $(cat "$FR/sim.log")"
 
 # ---------------------------------------------------------------------------
 # 4. uninstall.sh must still wipe the router bearer token.

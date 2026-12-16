@@ -754,6 +754,81 @@ describe("render.nft nat chain", function()
 
 end)
 
+-- ── #3052: never redirect traffic to the router itself to the block page ──
+--
+-- A whole-MAC block (unmanaged under a `block` policy, Paused, Schedule,
+-- TimeLimit, global lockdown, ...) DNATs the device's TCP/80 and TCP/443 to the
+-- block page. That must not catch traffic addressed to the router's own
+-- addresses, or a blocked laptop can't open LuCI on the router it just joined.
+-- The guard is `fib daddr type local return` at the head of wifihaven_block_nat,
+-- so the carve chains it jumps to are covered too.
+
+describe("render.nft #3052 router-local traffic is never sent to the block page", function()
+
+  local mac = "aa:bb:cc:11:22:33"
+
+  local function nat_verdict(nft, family, is_local, sets)
+    local in_sets = {}
+    for _, n in ipairs(sets or {}) do in_sets[n] = true end
+    local ev = nft_eval.parse(nft)
+    return nft_eval.prerouting(ev, { mac = mac, family = family, sets = in_sets,
+      is_local = is_local, dport = 80, iif = "br-lan", oif = "wan" })
+  end
+
+  -- Each case renders a whole-MAC block for `mac`: a router-local destination
+  -- is left alone, any other destination still goes to the block page.
+  local cases = {
+    { "Paused profile (@blocked_macs)", function(s)
+        s.profiles["3"].rules.blocked = true
+        s.profiles["3"].rules.blockReason = "Paused"
+      end },
+    { "Unmanaged device (inline rules, no profile)", function(s)
+        s.devices[mac] = { profileId = nil, name = "laptop", rules = {
+          blocked = true, blockReason = "Unmanaged", extraBlocked = {},
+          extraAllowed = {}, blocklistIds = {}, blockIpOnly = false } }
+      end },
+    { "Schedule block with an extraAllowed carve (wh_carve_nat_ chain)", function(s)
+        s.profiles["3"].rules.blocked = true
+        s.profiles["3"].rules.blockReason = "Schedule"
+        s.profiles["3"].rules.extraAllowed = { "mathacademy.com" }
+      end },
+    { "global lockdown", function(s)
+        s.global = { blocked = true, extraBlocked = {}, extraAllowed = {},
+                     blocklistIds = {}, blockIpOnly = false }
+      end },
+    { "blockIpOnly", function(s)
+        s.profiles["3"].rules.blockIpOnly = true
+      end },
+  }
+
+  for _, c in ipairs(cases) do
+    for _, family in ipairs({ "ip", "ip6" }) do
+      it(c[1] .. " (" .. family .. "): router-local destination is not redirected", function()
+        local s = snap_one()
+        s.profiles["3"].rules.extraBlocked = {}
+        s.profiles["3"].rules.blocklistIds = {}
+        c[2](s)
+        local nft = render.nft(s)
+        assert.are.equal("none", nat_verdict(nft, family, true))
+        assert.are.equal("redirect", nat_verdict(nft, family, false))
+      end)
+    end
+  end
+
+  it("the guard heads wifihaven_block_nat, before any DNAT or jump", function()
+    local s = snap_one()
+    s.profiles["3"].rules.blocked = true
+    s.profiles["3"].rules.blockReason = "Paused"
+    local body = chain_body(render.nft(s), "wifihaven_block_nat")
+    assert.truthy(body)
+    local guard = body:find("fib daddr type local return", 1, true)
+    assert.truthy(guard, "expected `fib daddr type local return` in wifihaven_block_nat")
+    local first_dnat = body:find("dnat ip to", 1, true)
+    assert.truthy(first_dnat)
+    assert.is_true(guard < first_dnat)
+  end)
+end)
+
 -- ── #1865: the block page must NEVER be dropped, and v6 must deliver ───────
 --
 -- Operator directive: a blocked device must always reach the local block-page
