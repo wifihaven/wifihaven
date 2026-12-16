@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#3A5A6C" />
+    <title>Set up the GL.iNet Beryl AX travel router — wifihaven</title>
+    <meta
+      name="description"
+      content="Set up a GL.iNet Beryl AX (GL-MT3000) as a wifihaven travel or car router: flash vanilla OpenWrt, verify the checksum, tether to a phone, and enroll it in your household."
+    />
+    <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />
+    <link rel="shortcut icon" href="/brand/favicon.ico" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/install/guide.css" />
+  </head>
+  <body>
+    <header>
+      <nav class="nav">
+        <a href="/" aria-label="wifihaven home">
+          <img src="/brand/lockup-horizontal.svg" alt="wifihaven" />
+        </a>
+        <div class="nav-actions">
+          <a class="ghost" href="https://app.wifihaven.net">Open the app</a>
+          <a class="cta" href="https://app.wifihaven.net/beta">Request beta access</a>
+        </div>
+      </nav>
+    </header>
+
+    <main>
+      <div class="wrap">
+        <p class="crumbs">
+          <a href="/">wifihaven</a> → <a href="/install/">Set up your router</a> → Beryl AX
+        </p>
+        <h1>Set up the GL.iNet Beryl AX (GL-MT3000) travel router</h1>
+        <p class="lede">
+          The Beryl AX is a pocket-sized Wi-Fi 6 router for a <strong>second location</strong>:
+          the car, a vacation rental, a hotel room. It gets its internet from a phone (USB cable or
+          hotspot) or from whatever network is around, and it joins the same household as your
+          home router, so every profile, schedule and blocklist comes with you. It isn’t a
+          replacement for your home router; for that, pick one of the
+          <a href="/install/">recommended tiers</a>.
+        </p>
+
+        <div class="warn">
+          <strong>Flash vanilla OpenWrt before running the installer.</strong> The Beryl AX ships
+          GL.iNet’s own forked firmware, which isn’t a verified target for the wifihaven agent.
+        </div>
+
+        <table class="spec">
+          <tr><th>SoC</th><td>MediaTek MT7981, dual-core ARM Cortex-A53, aarch64</td></tr>
+          <tr><th>OpenWrt target</th><td><code>mediatek/filogic</code> · profile <code>glinet_gl-mt3000</code></td></tr>
+          <tr><th>Wireless</th><td>Dual-band Wi-Fi 6 (AX3000)</td></tr>
+          <tr><th>Ports</th><td>1× 2.5G WAN, 1× gigabit LAN, USB 3.0</td></tr>
+          <tr><th>Power</th><td>USB-C, 5 V / 3 A (no power switch; the LED can stay off once booted)</td></tr>
+          <tr><th>OpenWrt IP (after flash)</th><td><code>192.168.1.1</code></td></tr>
+        </table>
+
+        <h2>1. Download the OpenWrt image</h2>
+        <p>
+          Get the <strong>sysupgrade</strong> image from the
+          <a
+            href="https://firmware-selector.openwrt.org/?target=mediatek%2Ffilogic&id=glinet_gl-mt3000"
+            target="_blank"
+            rel="noopener"
+            >OpenWrt Firmware Selector</a
+          >
+          (search “GL.iNet GL-MT3000”):
+        </p>
+        <pre><code class="filename">openwrt-&lt;version&gt;-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin</code></pre>
+        <div class="warn">
+          <strong>Verify the checksum before you flash.</strong> Compare the SHA-256 of your
+          download with the <code>sha256sums</code> file under
+          <a href="https://downloads.openwrt.org/releases/" target="_blank" rel="noopener"
+            >downloads.openwrt.org/releases/&lt;version&gt;/targets/mediatek/filogic/</a
+          >. The reference build we tested, with its checksum, is in the
+          <a
+            href="https://github.com/wifihaven/wifihaven/blob/main/docs/install-beryl-ax.md"
+            target="_blank"
+            rel="noopener"
+            >full Beryl AX install doc</a
+          >.
+        </div>
+
+        <h2>2. Flash from GL.iNet firmware</h2>
+        <ol>
+          <li>Power it on with WAN unplugged, and plug your laptop into the LAN port.</li>
+          <li>
+            Open <code>http://192.168.8.1</code> and set any admin password (the flash wipes it).
+          </li>
+          <li>
+            Go to <strong>System → Upgrade → Local Upgrade</strong>, upload the image, untick
+            <strong>Keep Settings</strong>, and accept the “not GL.iNet firmware” warning.
+          </li>
+          <li>Wait about three minutes for it to reboot into OpenWrt. Don’t unplug it while it flashes.</li>
+        </ol>
+
+        <h2>3. First boot on OpenWrt</h2>
+        <ol>
+          <li>Renew your laptop’s lease. You should get a <code>192.168.1.x</code> address.</li>
+          <li>
+            SSH in (<code>ssh root@192.168.1.1</code>), set a root password with
+            <code>passwd</code>, and check the firmware:
+            <pre><code>cat /tmp/sysinfo/model
+# Expect: GL.iNet GL-MT3000</code></pre>
+          </li>
+          <li>
+            Move the LAN to its own subnet (we use <code>192.168.20.1/24</code>) so it doesn’t
+            collide with your home network or a phone hotspot, and
+            <a href="/install/enable-wifi">turn on Wi-Fi</a>. Change the subnet before installing the agent.
+          </li>
+        </ol>
+        <div class="callout">
+          <strong>Same Wi-Fi name as home?</strong> iPhones and iPads keep a separate private address
+          for each network name. Reusing your home network’s name and password means they join on
+          their own and wifihaven already knows which profile they belong to. A different name means
+          assigning each device again.
+        </div>
+
+        <h2>4. Phone tethering</h2>
+        <p>
+          With the router’s WAN plugged into your home network, install LuCI, the USB tethering
+          drivers (iPhone and Android) and <code>travelmate</code> for Wi-Fi hotspots. Then, with its hotspot on, plug the phone into the USB port, or add the phone’s hotspot under
+          <strong>Services → Travelmate</strong> in LuCI. The exact packages and network settings,
+          including which uplink wins when several are connected, are in the
+          <a
+            href="https://github.com/wifihaven/wifihaven/blob/main/docs/install-beryl-ax.md#3-phone-tethering"
+            target="_blank"
+            rel="noopener"
+            >full install doc</a
+          >.
+        </p>
+        <p>
+          We’ve tested phone tethering on a real Beryl AX with an iPhone, over the USB cable and
+          over the hotspot. With both set up, the router uses the cable and switches to the hotspot
+          on its own if you unplug it. Android USB tethering is set up the same way, but we haven’t
+          tested it yet.
+        </p>
+        <p>
+          The first time you connect an iPhone by cable, it has to trust the router once: unlock the
+          phone, run <code>idevicepair pair</code> on the router, and tap <strong>Trust</strong>. For
+          the hotspot, turn on <strong>Maximize Compatibility</strong> under Personal Hotspot so it
+          shows up on 2.4 GHz.
+        </p>
+        <div class="callout">
+          <strong>Your home router may block it.</strong> If your household blocks unmanaged
+          devices, the travel router is a new device to your home router while it’s plugged in
+          there. Assign it to an unrestricted profile in the app.
+        </div>
+
+        <h2>5. Install the wifihaven agent</h2>
+        <p>
+          Follow <a href="/install/#2-install-the-wifihaven-agent">step 2 of the setup page</a>, with
+          an enrollment token from the same account as your home router. Give the router a name
+          you’ll recognize, like “Car”.
+        </p>
+        <div class="callout">
+          <strong>Known issues on OpenWrt 25.12.6.</strong> After the agent install, run
+          <code>apk add -u uhttpd uhttpd-mod-ubus uhttpd-mod-lua</code> and then
+          <code>/etc/init.d/uhttpd restart</code>. Without it the block page can fail to load even
+          though the installer reports success. Also, a blocked device can’t open the router’s admin
+          page (LuCI) yet, so assign your laptop to a profile first. Details are in the
+          <a
+            href="https://github.com/wifihaven/wifihaven/blob/main/docs/install-beryl-ax.md#5-known-issues-on-openwrt-25126"
+            target="_blank"
+            rel="noopener"
+            >full install doc</a
+          >.
+        </div>
+
+        <h2>Recovery if a flash goes wrong</h2>
+        <p>A failed flash is recoverable:</p>
+        <ol>
+          <li>Unplug power, hold the reset button, and plug power back in; keep holding about 10 seconds.</li>
+          <li>Give your laptop’s wired interface the static address <code>192.168.1.2/24</code>.</li>
+          <li>
+            Open <code>http://192.168.1.1</code> and upload either the OpenWrt image or GL.iNet’s
+            <a href="https://dl.gl-inet.com/router/mt3000/" target="_blank" rel="noopener"
+              >stock firmware</a
+            >.
+          </li>
+        </ol>
+
+        <div class="next">
+          <a class="cta" href="https://app.wifihaven.net/routers?add=1">Get an enrollment token →</a>
+          <a class="ghost" href="/install/">← All router guides</a>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <p>
+        wifihaven — a haven for the household network. ·
+        <a href="/press/">Press</a> ·
+        <a href="https://github.com/wifihaven/wifihaven">Source on GitHub</a>
+      </p>
+    </footer>
+  </body>
+</html>

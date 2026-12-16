@@ -44,6 +44,9 @@ line-rate filtering at gigabit.
 you're comfortable flashing — it's an alternative/advanced target, not one of
 the recommended tiers (it prices *above* the Flint at ~$95–110, so it doesn't
 fit the "value" slot). Flash guide: [`install-wax206.md`](install-wax206.md).
+For a **second router** in the same household (a car or travel router that gets
+its internet from a phone), the GL.iNet **Beryl AX** (GL-MT3000) is tested:
+[`install-beryl-ax.md`](install-beryl-ax.md).
 Any other mainline-OpenWRT router with `dnsmasq-full`, `nftables`, and `uhttpd`
 can run the agent too.
 
