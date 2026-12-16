@@ -1,0 +1,16 @@
+-- V97__router_daily_limits_apply.sql
+-- Per-router opt-out of the profile daily time limit.
+--
+-- ── What this adds ───────────────────────────────────────────────────────────
+-- `routers.daily_limits_apply`: when FALSE, the policy snapshot served to THIS
+-- router is computed as if no profile had a daily limit, so a kid is never
+-- whole-MAC blocked for `TimeLimit` on it (e.g. a car travel router). Pause,
+-- schedules, app rules and per-app/group budgets are unaffected. The decision
+-- stays server-side in `PolicyService`; the router wire shape is unchanged.
+--
+-- ── Back-compat ──────────────────────────────────────────────────────────────
+-- Additive column with a constant default, so every existing router keeps
+-- today's behaviour (limits apply) and image-(N-1) never reads or writes it.
+-- A constant DEFAULT on ADD COLUMN is a metadata-only change in Postgres 11+,
+-- and `routers` is a tiny table, so this is instant on prod.
+ALTER TABLE routers ADD COLUMN daily_limits_apply BOOLEAN NOT NULL DEFAULT TRUE;
