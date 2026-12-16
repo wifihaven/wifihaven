@@ -39,6 +39,7 @@ const router = (over: Partial<RouterSummary> = {}): RouterSummary => ({
   id: 'r1', name: 'home-gw', enrolled: false,
   lastSeenAt: null, lastEtag: null, createdAt: '2026-05-11T00:00:00Z',
   agentVersion: null,
+  dailyLimitsApply: true,
   ...over,
 })
 

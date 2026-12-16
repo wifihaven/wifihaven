@@ -4,7 +4,7 @@ import wifihaven.api.JwtConfig
 import wifihaven.api.WsConfig
 import wifihaven.api.auth.*
 import wifihaven.api.db.*
-import wifihaven.api.policy.{HouseholdScoped, PolicySnapshotPublisher}
+import wifihaven.api.policy.{HouseholdScoped, PolicySnapshotPublisher, PolicySnapshots}
 import wifihaven.api.routes.*
 import wifihaven.shared.*
 import wifihaven.shared.types.*
@@ -456,14 +456,14 @@ object SpaWsS3Spec
         routerSink = new PolicySnapshotPublisher {
           // #2630: a sink reads the snapshot by naming a recipient household — here, the one the
           // snapshot was published for, which is what a registry entry would match against.
-          def publish(scoped: HouseholdScoped[PolicySnapshot]): UIO[Unit] =
-            received.set(scoped.forHousehold(HouseholdId.Default))
+          def publish(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] =
+            received.set(scoped.forHousehold(HouseholdId.Default).map(_.standard))
           def targetHouseholds: UIO[Set[HouseholdId]] = ZIO.succeed(Set(HouseholdId.Default))
         }
         spaSink    = new PolicySnapshotPublisher {
-          def publish(scoped: HouseholdScoped[PolicySnapshot]): UIO[Unit] =
+          def publish(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] =
             bus.publish(SpaEvent.NowChanged)
-          def targetHouseholds: UIO[Set[HouseholdId]]                     = ZIO.succeed(Set.empty)
+          def targetHouseholds: UIO[Set[HouseholdId]]                      = ZIO.succeed(Set.empty)
         }
         pub        = PolicySnapshotPublisher.broadcast(List(routerSink, spaSink))
         snap       = PolicySnapshot(
@@ -475,7 +475,7 @@ object SpaWsS3Spec
         )
         spaEvent <- ZIO.scoped(
           bus.subscribe.flatMap(q =>
-            pub.publish(HouseholdScoped(HouseholdId.Default, snap)) *> q.take,
+            pub.publish(HouseholdScoped(HouseholdId.Default, PolicySnapshots.same(snap))) *> q.take,
           ),
         )
         got      <- received.get

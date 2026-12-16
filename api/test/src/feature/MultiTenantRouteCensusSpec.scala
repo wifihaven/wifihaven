@@ -286,7 +286,7 @@ object MultiTenantRouteCensusSpec extends ZIOSpecDefault {
     "POST /api/router/register"        -> Unauthenticated(
       "single-use enrollment token; household stamped at create (#2106)",
     ),
-    "GET /api/router/policy"           -> RouterToken("snapshot(router.householdId)"),
+    "GET /api/router/policy"           -> RouterToken("snapshotFor(router) — router.householdId"),
     // #2566/#2569/#2322: mints this router's block-page token. Reads nothing tenant-scoped — it
     // HMACs the authenticated record's own id — but it is what gives the two unauthenticated
     // block-page routes above a household, so it is router-token tenancy by construction.
@@ -297,6 +297,7 @@ object MultiTenantRouteCensusSpec extends ZIOSpecDefault {
     "POST /api/admin/routers" -> Scoped,
     "GET /api/admin/routers"  -> Scoped,
     "DELETE /api/admin/routers/{}" -> Scoped,
+    "PATCH /api/admin/routers/{}"  -> Scoped,
 
     // ── Routes.scala: auth / users ─────────────────────────────────────────────────────────────
     "POST /api/auth/login"           -> Unauthenticated(

@@ -594,6 +594,7 @@ object HttpRoutes {
   ): Routes[Any, Response] =
     RouterRoutes.routes(routerRepo, policy, routerAuth, blockEvRepo, cfg.jwt.secret) ++
       AdminRouterRoutes.routes(auth, routerRepo, userRepo, entitlements) ++
+      AdminRouterSettingsRoutes.routes(auth, routerRepo, policy, wsRegistry) ++
       RollupAdminRoutes.routes(auth, rollupRepo2) ++
       RouterIngestRoutes.routes(routerAuth, routerIngest) ++
       // #1846: additive websocket transport. REST ingest/poll/metrics above stay fully live.

@@ -71,6 +71,16 @@ export function RoutersPage() {
     }
   }
 
+  // #3050: per-router switch for the profile daily time limit (off for e.g. a car router).
+  async function setDailyLimits(r: RouterSummary, apply: boolean) {
+    try {
+      const updated = await api.routers.update(r.id, { dailyLimitsApply: apply })
+      setRouters(rs => rs.map(x => (x.id === updated.id ? updated : x)))
+    } catch (e) {
+      alert(e instanceof Error ? e.message : 'Failed to update router')
+    }
+  }
+
   async function del(r: RouterSummary) {
     if (!confirm(`Delete router "${r.name}"? Its agent will lose access. This cannot be undone.`)) return
     try {
@@ -143,6 +153,21 @@ export function RoutersPage() {
                         </span>
                       )}
                     </p>
+                    <label className="mt-2 flex items-center gap-2 text-xs text-brand-text">
+                      <input
+                        type="checkbox"
+                        data-testid="router-daily-limits"
+                        checked={r.dailyLimitsApply}
+                        onChange={e => setDailyLimits(r, e.target.checked)}
+                        className="accent-brand-accent"
+                      />
+                      <span>
+                        Daily time limits apply on this router
+                        <span className="block text-brand-text-muted">
+                          Turn off for a car router. Time used here still counts toward the daily total.
+                        </span>
+                      </span>
+                    </label>
                   </div>
                   <button
                     onClick={() => del(r)}

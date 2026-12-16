@@ -84,7 +84,20 @@ trait PolicyService {
   // install (every row in `HouseholdId.Default`) the scoped snapshot is byte-identical to the old
   // global one. The blocklist CATALOG stays global (design §0.2); the household only scopes which
   // rows drive the snapshot, not the shared category content.
-  def snapshot(household: HouseholdId): Task[PolicySnapshot]
+  def snapshots(household: HouseholdId): Task[PolicySnapshots]
+
+  /** The standard snapshot — what every router whose daily limits apply is served. */
+  final def snapshot(household: HouseholdId): Task[PolicySnapshot] =
+    snapshots(household).map(_.standard)
+
+  /**
+   * #3050: the snapshot `router` is served — [[PolicySnapshots.withoutDailyLimits]] when its daily
+   * limits are switched off, else the standard one. Every router-facing read (REST poll, ws push)
+   * goes through here or [[PolicySnapshots.forRouter]].
+   */
+  final def snapshotFor(router: Router): Task[PolicySnapshot] =
+    snapshots(router.householdId).map(_.forRouter(router))
+
   def renderBlocklist(household: HouseholdId, id: BlocklistId): Task[Option[(ETag, String)]]
 
   /**
@@ -94,7 +107,22 @@ trait PolicyService {
    * readings can disagree (and the second reading is not cheap: it is a whole-day presence
    * aggregation).
    */
-  def decideDetailed(household: HouseholdId, mac: String, hostname: String): Task[PolicyDecision]
+  def decideDetailed(
+      household: HouseholdId,
+      mac: String,
+      hostname: String,
+      dailyLimitsApply: Boolean,
+  ): Task[PolicyDecision]
+
+  /**
+   * [[decideDetailed]] with daily limits applying — every caller but a router's own `/decision`.
+   */
+  final def decideDetailed(
+      household: HouseholdId,
+      mac: String,
+      hostname: String,
+  ): Task[PolicyDecision] =
+    decideDetailed(household, mac, hostname, dailyLimitsApply = true)
 
   /** The wire verdict alone — the router-facing projection of [[decideDetailed]]. */
   final def decide(
@@ -103,6 +131,10 @@ trait PolicyService {
       hostname: String,
   ): Task[RouterDecisionResponse] =
     decideDetailed(household, mac, hostname).map(_.response)
+
+  /** #3050: the router's own `/decision` verdict, honouring its `dailyLimitsApply`. */
+  final def decideFor(router: Router, mac: String, hostname: String): Task[RouterDecisionResponse] =
+    decideDetailed(router.householdId, mac, hostname, router.dailyLimitsApply).map(_.response)
 
   // #2107: convenience overloads defaulting to `HouseholdId.Default` (the single backfill
   // household). These are for the paths with no router token / no household context yet — the
@@ -352,8 +384,9 @@ class PolicyServiceLive(
   // (Gate-1: a just-created profile missing from `/api/router/policy`). With the version stamp, that
   // late write lands tagged with the old version and every reader rejects it — the next read rebuilds
   // synchronously and serves fresh bytes. See #1954.
-  private val snapshotCache: AtomicReference[Map[HouseholdId, (Long, ETag, PolicySnapshot)]] =
-    new AtomicReference(Map.empty[HouseholdId, (Long, ETag, PolicySnapshot)])
+  // #3050: the cached value is BOTH router variants of the household's build ([[PolicySnapshots]]).
+  private val snapshotCache: AtomicReference[Map[HouseholdId, (Long, PolicySnapshots)]] =
+    new AtomicReference(Map.empty[HouseholdId, (Long, PolicySnapshots)])
 
   // #1954: monotonic counter bumped once per policy mutation (every `invalidate`). A build stamps the
   // value it reads here BEFORE it touches the DB; a reader compares a cached stamp against the
@@ -404,8 +437,10 @@ class PolicyServiceLive(
   // correct only while `reevaluate` rebuilt one household and broadcast it; now that it rebuilds
   // per household, a shared slot would let household A's ETag suppress household B's push (and
   // vice versa) — two tenants alternating changes would starve each other of policy entirely.
-  private val lastPublishedEtag: AtomicReference[Map[HouseholdId, ETag]] =
-    new AtomicReference(Map.empty[HouseholdId, ETag])
+  //
+  // #3050: the slot holds the ETags of BOTH router variants, so a move in either one pushes.
+  private val lastPublishedEtag: AtomicReference[Map[HouseholdId, (ETag, ETag)]] =
+    new AtomicReference(Map.empty[HouseholdId, (ETag, ETag)])
 
   // Swap in `etag` for `household` in a per-household ETag map and return what was there before —
   // the per-household equivalent of the old `getAndSet`, as a CAS loop so two households
@@ -413,13 +448,13 @@ class PolicyServiceLive(
   // shape). #2653: shared by both per-household ETag slots (`lastPublishedEtag`, the push-dedupe,
   // and `lastSnapshotEtags`, the log-dedupe) rather than copied — one swap primitive, one place to
   // get the CAS right.
-  private def swapEtag(
-      slots: AtomicReference[Map[HouseholdId, ETag]],
+  private def swapEtag[K](
+      slots: AtomicReference[Map[HouseholdId, K]],
       household: HouseholdId,
-      etag: ETag,
-  ): Option[ETag] = {
-    var prev: Option[ETag] = None
-    var swapped            = false
+      etag: K,
+  ): Option[K] = {
+    var prev: Option[K] = None
+    var swapped         = false
     while (!swapped) {
       val cur = slots.get
       prev = cur.get(household)
@@ -428,8 +463,8 @@ class PolicyServiceLive(
     prev
   }
 
-  private def swapPublishedEtag(household: HouseholdId, etag: ETag): Option[ETag] =
-    swapEtag(lastPublishedEtag, household, etag)
+  private def swapPublishedEtag(household: HouseholdId, etags: (ETag, ETag)): Option[(ETag, ETag)] =
+    swapEtag(lastPublishedEtag, household, etags)
 
   // #1318: the WifiHaven UI / block-page hosts are fleet-wide always-reachable
   // hosts, so they live in `global.extraAllowed` (carving out every block at the
@@ -498,13 +533,13 @@ class PolicyServiceLive(
   // rebuild. `buildVersioned` captures the version BEFORE reading the DB and stores the entry under
   // that stamp, so a build racing a concurrent mutation can never install bytes the next reader will
   // trust as current.
-  def snapshot(household: HouseholdId): Task[PolicySnapshot] =
+  def snapshots(household: HouseholdId): Task[PolicySnapshots] =
     if (!cacheEnabled) buildSnapshot(household)
     else
       ZIO.succeed(snapshotCache.get.get(household)).flatMap {
-        case Some((builtAt, _, snap)) if builtAt == versionOf(household) =>
-          AppMetrics.recordSnapshotBuild("cache_hit").as(snap)
-        case _ => buildVersioned(household)
+        case Some((builtAt, snaps)) if builtAt == versionOf(household) =>
+          AppMetrics.recordSnapshotBuild("cache_hit").as(snaps)
+        case _                                                         => buildVersioned(household)
       }
 
   def invalidateMany(households: Iterable[HouseholdId]): UIO[Unit] =
@@ -538,7 +573,7 @@ class PolicyServiceLive(
   // never overwrite a fresher one (newer stamp) — last-writer-wins is replaced by newest-version-
   // wins. Returns the freshly built snapshot to the caller regardless (it reflects every mutation
   // committed before our DB read began).
-  private def buildVersioned(household: HouseholdId): Task[PolicySnapshot] =
+  private def buildVersioned(household: HouseholdId): Task[PolicySnapshots] =
     ZIO.succeed(versionOf(household)).flatMap { gen =>
       buildSnapshot(household).tap(snap => ZIO.succeed(installSnapshot(household, gen, snap)))
     }
@@ -546,15 +581,15 @@ class PolicyServiceLive(
   // #2107: install under this household's slot in the per-household cache map. The CAS loop is
   // unchanged from the single-slot version (#1954) except it swaps the household's entry only:
   // a slower build (older stamp) can never overwrite a fresher one for the SAME household.
-  private def installSnapshot(household: HouseholdId, gen: Long, snap: PolicySnapshot): Unit = {
+  private def installSnapshot(household: HouseholdId, gen: Long, snap: PolicySnapshots): Unit = {
     var swapped = false
     while (!swapped) {
       val cur = snapshotCache.get
       cur.get(household) match {
-        case Some((builtAt, _, _)) if builtAt > gen =>
+        case Some((builtAt, _)) if builtAt > gen =>
           swapped = true // a newer-version entry is already present — don't clobber it
-        case _                                      =>
-          swapped = snapshotCache.compareAndSet(cur, cur.updated(household, (gen, snap.etag, snap)))
+        case _                                   =>
+          swapped = snapshotCache.compareAndSet(cur, cur.updated(household, (gen, snap)))
       }
     }
   }
@@ -635,9 +670,14 @@ class PolicyServiceLive(
               // without naming a recipient, so a sink physically cannot deliver it to another
               // household's router. That is the guard — not this comment, and not a filter downstream
               // that someone can forget to write.
-              val prevPublished = swapPublishedEtag(household, snap.etag)
+              // #3050: keyed on BOTH variants' ETags, so a move in either pushes. The registry sends
+              // each router its own variant; a router whose variant did not move gets its unchanged
+              // snapshot again, which the agent applies as a no-op (same content, no dnsmasq
+              // restart).
+              val etags         = (snap.standard.etag, snap.withoutDailyLimits.etag)
+              val prevPublished = swapPublishedEtag(household, etags)
               ZIO
-                .when(!prevPublished.contains(snap.etag))(
+                .when(!prevPublished.contains(etags))(
                   publisher.get.publish(HouseholdScoped(household, snap)),
                 )
                 .unit
@@ -700,7 +740,7 @@ class PolicyServiceLive(
   def setPublisher(p: PolicySnapshotPublisher): UIO[Unit] =
     ZIO.succeed(publisher.set(p))
 
-  private def buildSnapshot(household: HouseholdId): Task[PolicySnapshot] =
+  private def buildSnapshot(household: HouseholdId): Task[PolicySnapshots] =
     // A household gets a PERMISSIVE snapshot — enforcement stops — for either of two reasons, both
     // resolved ENTIRELY server-side and collapsed into the same allow-all wire shape (no new field;
     // the router stays a dumb applier and never learns why):
@@ -760,7 +800,7 @@ class PolicyServiceLive(
    * `zio.Clock.nanoTime`, matching every other duration metric in this codebase (`DbMetrics.timed`,
    * the two ws registries).
    */
-  private def timedBuild(build: Task[PolicySnapshot]): Task[PolicySnapshot] =
+  private def timedBuild(build: Task[PolicySnapshots]): Task[PolicySnapshots] =
     zio.Clock.nanoTime.flatMap { startedNanos =>
       build.onExit {
         case Exit.Failure(cause) if cause.isInterruptedOnly => ZIO.unit
@@ -783,7 +823,7 @@ class PolicyServiceLive(
   // one path where two tenants ALWAYS collide on an ETag — `computeEtag` hashes logical content, so
   // two enforcing households can collide too, just not unconditionally. Hence the `household`
   // annotation on the log line: the ETag alone cannot always tell two tenants' lines apart.
-  private def permissiveBuild(household: HouseholdId, reason: String): Task[PolicySnapshot] =
+  private def permissiveBuild(household: HouseholdId, reason: String): Task[PolicySnapshots] =
     clock.instant.flatMap { now =>
       val snap = PolicyService.permissiveSnapshot(now)
       // No policy is enforced, so no budget is.
@@ -795,10 +835,10 @@ class PolicyServiceLive(
         .zipRight(logSnapshotChanged(household, snap))
         .zipRight(AppMetrics.recordSnapshotBuild("computed"))
         .zipRight(AppMetrics.recordPermissiveSnapshot(reason))
-        .as(snap)
+        .as(PolicySnapshots.same(snap))
     }
 
-  private def buildEnforcingSnapshot(household: HouseholdId): Task[PolicySnapshot] =
+  private def buildEnforcingSnapshot(household: HouseholdId): Task[PolicySnapshots] =
     (for {
       // #2107: read only this household's settings/profiles/devices. The blocklist CATALOG
       // (`listCategories` / `loadCategory`) stays global — content is shared across households
@@ -862,11 +902,15 @@ class PolicyServiceLive(
       // paused/defaultDeny — those are write-rejected at the route layer; we additionally zero
       // them out defensively when reading so a dirty row (e.g. a manual SQL toggle) cannot leak a
       // household-wide block.
-      def computeRulesFor(p: Profile): BlockRules = {
-        val state           = dayStates.getOrElse(
+      def computeRulesFor(p: Profile, dailyLimitsApply: Boolean): BlockRules = {
+        val rawState        = dayStates.getOrElse(
           p.id,
           ProfileDayState(p.id, today, None, 0, 0, None, blocked = false, None, Nil),
         )
+        // #3050: the router variant with daily limits off sees the day state with the daily limit
+        // lifted — the one transform `decideDetailed` applies too.
+        val state           =
+          if dailyLimitsApply then rawState else PolicyService.withoutDailyLimit(rawState)
         val dispositions    = ProfileAppDispositions.from(appLimitsMap.getOrElse(p.id, Nil))
         val isScheduleBlock = state.blockReason.contains(MacBlockReason.Schedule)
         val (appAllowedHosts, appBlockedHosts) = dispositions.enforcement(
@@ -894,123 +938,140 @@ class PolicyServiceLive(
       // fields. `blocked` / `blockReason` are deliberately not folded: the global cannot impose a
       // whole-MAC drop on the household (that is what the architecture's per-profile pause /
       // schedule / time-limit lanes are for; #1769).
-      val globalRulesResolved: BlockRules = globalProfileOpt.map(computeRulesFor) match {
-        case Some(r) =>
-          r.copy(blocked = false, blockReason = None)
-        case None    => BlockRules.allowAll
+      //
+      // #3050: everything from here to the snapshot is assembled once per router variant, from the
+      // reads above, so the two variants differ ONLY in the daily-limit lane.
+      def assemble(dailyLimitsApply: Boolean): PolicySnapshot = {
+        val globalRulesResolved: BlockRules =
+          globalProfileOpt.map(computeRulesFor(_, dailyLimitsApply)) match {
+            case Some(r) =>
+              r.copy(blocked = false, blockReason = None)
+            case None    => BlockRules.allowAll
+          }
+
+        val profilePolicies: Map[ProfileId, ProfilePolicy] = profiles.iterator.map { p =>
+          // #1104: cap/block state comes from TimeStatusService — the same value the UI reads.
+          // Computed before app bucketing because the #1379 carve gate keys off the raw daily-cap
+          // condition (used/limit/extensions), independent of the collapsed blockReason.
+          // #763/#764/#1379/#1630: collapse this profile's app assignments into the per-MAC
+          // BlockRules buckets via the SINGLE fold `ProfileAppDispositions.enforcement`. Schedule
+          // windows fold over base mode (an active window overrides the base); the AllowedDuring
+          // carve is gated by the daily cap unless the app is exemptFromDaily (design §4.1, §5).
+          // `mode=TimeLimited` apps contribute nothing here — they surface via the per-app cap
+          // path (`appCapExhaustedHosts` reads `state.perApp`).
+          val ownRules = computeRulesFor(p, dailyLimitsApply)
+
+          // #1771: union the global sentinel's resolved extraAllowed / extraBlocked / blocklistIds
+          // into every (non-global) profile's rules. Set semantics via `.distinct` after concat —
+          // the router's existing extraAllowed-beats-extraBlocked precedence
+          // (`feedback_extraallowed_beats_blocked`) means a host that ends up in both lanes via
+          // the union still resolves to allow, matching the prior global_* semantics.
+          // Under `defaultDeny` the profile's own extraBlocked / blocklistIds are intentionally
+          // empty (redundant under block-all per `computeBlockRules`); skip the global union on
+          // those two lanes so the wire payload stays consistent with the design intent. The
+          // router's whole-MAC drop dominates regardless, so behavior is unchanged either way.
+          val rules = ownRules.copy(
+            extraAllowed = (ownRules.extraAllowed ++ globalRulesResolved.extraAllowed).distinct,
+            extraBlocked =
+              if (p.defaultDeny) ownRules.extraBlocked
+              else (ownRules.extraBlocked ++ globalRulesResolved.extraBlocked).distinct,
+            blocklistIds =
+              if (p.defaultDeny) ownRules.blocklistIds
+              else (ownRules.blocklistIds ++ globalRulesResolved.blocklistIds).distinct,
+          )
+
+          p.id -> ProfilePolicy(name = p.name, rules = rules, failureMode = p.failureMode)
+        }.toMap
+
+        // #961/#2847: a profileless device's inline rules (unmanaged or checked-out shared) come
+        // from `effectiveDeviceRules`, the same function `decideDetailed` reads.
+        val devicePolicies: Map[MacAddress, DevicePolicy] = devices.iterator.map { d =>
+          val rules = PolicyService.effectiveDeviceRules(d, settings)
+          d.mac -> DevicePolicy(profileId = d.profileId, name = d.name, rules = rules)
+        }.toMap
+
+        val catDomainsMap                               = catDomains.toMap
+        val pBlocklistsAll: Map[BlocklistId, Blocklist] = cats.map { c =>
+          val domains = catDomainsMap.getOrElse(c, Set.empty[Hostname]).map(_.value)
+          val version = BlocklistVersion.unsafe(PolicyService.blocklistContentVersion(domains))
+          c -> Blocklist(
+            version = version,
+            url = BlocklistUrl.unsafe(s"/api/blocklists/${c.value}"),
+          )
+        }.toMap
+
+        // #1318/#1321: assemble the fleet-wide always-reachable host set from the
+        // two in-code sources:
+        //   - `uiGlobalAllow` — the per-deployment UI / block-page hosts (#1318).
+        //   - `infraAllowHosts` — the curated connectivity-check / OCSP / PKI /
+        //     captive-portal / gvt2 device-level deps (#1307), which #1321 stops
+        //     copying into every profile's `extraAllowed` and ships here ONCE.
+        // The router applies `global.extraAllowed` as the top of the precedence
+        // ladder (@global_allow, #1319), carving every drop out for every MAC — so
+        // these hosts beat every block path identically to the old per-(MAC) ea_
+        // copies, with no per-profile duplication and a single ETag-moving source.
+        // #1775: the prior DB-backed `global_allow` / `global_blocks` /
+        // `global_blocklists` reader was removed (prod tables verified empty
+        // 2026-06-16); only the in-code allow set survives. The sentinel-profile
+        // path lands in #1771.
+        // #1771: the wire `global.extraAllowed` is the union of the sentinel profile's resolved
+        // extraAllowed plus the in-code UI + infra host sets. `extraBlocked` and `blocklistIds`
+        // additionally carry the sentinel's contribution so a household-wide block list takes
+        // effect on every device. `blocked` / `blockReason` stay zeroed — the global section
+        // never imposes a whole-MAC drop (the architecture's per-profile lanes do that).
+        val globalRules = BlockRules.allowAll.copy(
+          extraAllowed =
+            (globalRulesResolved.extraAllowed ++ uiGlobalAllow ++ PolicyService.infraAllowHosts).distinct,
+          extraBlocked = globalRulesResolved.extraBlocked.distinct,
+          blocklistIds = globalRulesResolved.blocklistIds.distinct,
+        )
+
+        // #1784: scope `blocklists` to only those referenced by some profile (or by the global
+        // section / unmanaged-MAC rules). The router fetches and renders every id in this map, so
+        // shipping unreferenced lists is wasted work — on prod the difference is hundreds of
+        // thousands of directives vs hundreds (see #1412 investigation). Additive-safe on the wire:
+        // the agent already iterates whatever ids appear here.
+        // The per-device override lane (`devicePolicies → rules → blocklistIds`) is wired in for
+        // future-proofing — today the only writer of `DevicePolicy.rules` is the unmanaged-MAC path
+        // (above), which sets `blocklistIds = Nil`, so this branch currently contributes nothing.
+        val referencedBlocklistIds: Set[BlocklistId] =
+          (globalRules.blocklistIds.iterator ++
+            profilePolicies.valuesIterator.flatMap(_.rules.blocklistIds) ++
+            devicePolicies.valuesIterator.flatMap(_.rules.iterator.flatMap(_.blocklistIds))).toSet
+        val pBlocklists: Map[BlocklistId, Blocklist] =
+          pBlocklistsAll.view.filterKeys(referencedBlocklistIds).toMap
+
+        val core =
+          SnapshotCore(
+            globalRules,
+            devicePolicies,
+            profilePolicies,
+            pBlocklists,
+            settings.blockEncryptedDns,
+          )
+        val etag = PolicyService.computeEtag(core)
+        val snap = PolicySnapshot(
+          etag = etag,
+          generatedAt = now.toString,
+          global = globalRules,
+          devices = devicePolicies,
+          profiles = profilePolicies,
+          blocklists = pBlocklists,
+          // #1912 / #1909: network-wide bypass-disable flag, straight from the
+          // household setting. Curated host/IP lists are baked in the agent.
+          blockEncryptedDns = settings.blockEncryptedDns,
+        )
+        snap
       }
-
-      val profilePolicies: Map[ProfileId, ProfilePolicy] = profiles.iterator.map { p =>
-        // #1104: cap/block state comes from TimeStatusService — the same value the UI reads.
-        // Computed before app bucketing because the #1379 carve gate keys off the raw daily-cap
-        // condition (used/limit/extensions), independent of the collapsed blockReason.
-        // #763/#764/#1379/#1630: collapse this profile's app assignments into the per-MAC
-        // BlockRules buckets via the SINGLE fold `ProfileAppDispositions.enforcement`. Schedule
-        // windows fold over base mode (an active window overrides the base); the AllowedDuring
-        // carve is gated by the daily cap unless the app is exemptFromDaily (design §4.1, §5).
-        // `mode=TimeLimited` apps contribute nothing here — they surface via the per-app cap
-        // path (`appCapExhaustedHosts` reads `state.perApp`).
-        val ownRules = computeRulesFor(p)
-
-        // #1771: union the global sentinel's resolved extraAllowed / extraBlocked / blocklistIds
-        // into every (non-global) profile's rules. Set semantics via `.distinct` after concat —
-        // the router's existing extraAllowed-beats-extraBlocked precedence
-        // (`feedback_extraallowed_beats_blocked`) means a host that ends up in both lanes via
-        // the union still resolves to allow, matching the prior global_* semantics.
-        // Under `defaultDeny` the profile's own extraBlocked / blocklistIds are intentionally
-        // empty (redundant under block-all per `computeBlockRules`); skip the global union on
-        // those two lanes so the wire payload stays consistent with the design intent. The
-        // router's whole-MAC drop dominates regardless, so behavior is unchanged either way.
-        val rules = ownRules.copy(
-          extraAllowed = (ownRules.extraAllowed ++ globalRulesResolved.extraAllowed).distinct,
-          extraBlocked =
-            if (p.defaultDeny) ownRules.extraBlocked
-            else (ownRules.extraBlocked ++ globalRulesResolved.extraBlocked).distinct,
-          blocklistIds =
-            if (p.defaultDeny) ownRules.blocklistIds
-            else (ownRules.blocklistIds ++ globalRulesResolved.blocklistIds).distinct,
-        )
-
-        p.id -> ProfilePolicy(name = p.name, rules = rules, failureMode = p.failureMode)
-      }.toMap
-
-      // #961/#2847: a profileless device's inline rules (unmanaged or checked-out shared) come
-      // from `effectiveDeviceRules`, the same function `decideDetailed` reads.
-      val devicePolicies: Map[MacAddress, DevicePolicy] = devices.iterator.map { d =>
-        val rules = PolicyService.effectiveDeviceRules(d, settings)
-        d.mac -> DevicePolicy(profileId = d.profileId, name = d.name, rules = rules)
-      }.toMap
-
-      val catDomainsMap                               = catDomains.toMap
-      val pBlocklistsAll: Map[BlocklistId, Blocklist] = cats.map { c =>
-        val domains = catDomainsMap.getOrElse(c, Set.empty[Hostname]).map(_.value)
-        val version = BlocklistVersion.unsafe(PolicyService.blocklistContentVersion(domains))
-        c -> Blocklist(version = version, url = BlocklistUrl.unsafe(s"/api/blocklists/${c.value}"))
-      }.toMap
-
-      // #1318/#1321: assemble the fleet-wide always-reachable host set from the
-      // two in-code sources:
-      //   - `uiGlobalAllow` — the per-deployment UI / block-page hosts (#1318).
-      //   - `infraAllowHosts` — the curated connectivity-check / OCSP / PKI /
-      //     captive-portal / gvt2 device-level deps (#1307), which #1321 stops
-      //     copying into every profile's `extraAllowed` and ships here ONCE.
-      // The router applies `global.extraAllowed` as the top of the precedence
-      // ladder (@global_allow, #1319), carving every drop out for every MAC — so
-      // these hosts beat every block path identically to the old per-(MAC) ea_
-      // copies, with no per-profile duplication and a single ETag-moving source.
-      // #1775: the prior DB-backed `global_allow` / `global_blocks` /
-      // `global_blocklists` reader was removed (prod tables verified empty
-      // 2026-06-16); only the in-code allow set survives. The sentinel-profile
-      // path lands in #1771.
-      // #1771: the wire `global.extraAllowed` is the union of the sentinel profile's resolved
-      // extraAllowed plus the in-code UI + infra host sets. `extraBlocked` and `blocklistIds`
-      // additionally carry the sentinel's contribution so a household-wide block list takes
-      // effect on every device. `blocked` / `blockReason` stay zeroed — the global section
-      // never imposes a whole-MAC drop (the architecture's per-profile lanes do that).
-      val globalRules = BlockRules.allowAll.copy(
-        extraAllowed =
-          (globalRulesResolved.extraAllowed ++ uiGlobalAllow ++ PolicyService.infraAllowHosts).distinct,
-        extraBlocked = globalRulesResolved.extraBlocked.distinct,
-        blocklistIds = globalRulesResolved.blocklistIds.distinct,
+      (
+        PolicySnapshots(standard = assemble(true), withoutDailyLimits = assemble(false)),
+        profiles.count(_.defaultDeny),
       )
-
-      // #1784: scope `blocklists` to only those referenced by some profile (or by the global
-      // section / unmanaged-MAC rules). The router fetches and renders every id in this map, so
-      // shipping unreferenced lists is wasted work — on prod the difference is hundreds of
-      // thousands of directives vs hundreds (see #1412 investigation). Additive-safe on the wire:
-      // the agent already iterates whatever ids appear here.
-      // The per-device override lane (`devicePolicies → rules → blocklistIds`) is wired in for
-      // future-proofing — today the only writer of `DevicePolicy.rules` is the unmanaged-MAC path
-      // (above), which sets `blocklistIds = Nil`, so this branch currently contributes nothing.
-      val referencedBlocklistIds: Set[BlocklistId] =
-        (globalRules.blocklistIds.iterator ++
-          profilePolicies.valuesIterator.flatMap(_.rules.blocklistIds) ++
-          devicePolicies.valuesIterator.flatMap(_.rules.iterator.flatMap(_.blocklistIds))).toSet
-      val pBlocklists: Map[BlocklistId, Blocklist] =
-        pBlocklistsAll.view.filterKeys(referencedBlocklistIds).toMap
-
-      val core =
-        SnapshotCore(
-          globalRules,
-          devicePolicies,
-          profilePolicies,
-          pBlocklists,
-          settings.blockEncryptedDns,
-        )
-      val etag = PolicyService.computeEtag(core)
-      val snap = PolicySnapshot(
-        etag = etag,
-        generatedAt = now.toString,
-        global = globalRules,
-        devices = devicePolicies,
-        profiles = profilePolicies,
-        blocklists = pBlocklists,
-        // #1912 / #1909: network-wide bypass-disable flag, straight from the
-        // household setting. Curated host/IP lists are baked in the agent.
-        blockEncryptedDns = settings.blockEncryptedDns,
-      )
-      (snap, profiles.count(_.defaultDeny))
-    }).flatMap { case (snap, defaultDenyProfiles) =>
+    }).flatMap { case (snaps, defaultDenyProfiles) =>
+      // #3050: metered and logged on the STANDARD variant only. The other differs only in the
+      // daily-limit lane, and logging both through the one per-household log slot would make them
+      // evict each other and log on every build (the #2653 failure mode).
+      val snap = snaps.standard
       // #1318: surface the global-section size + default-deny profile count for operators.
       // #1849: every actual build is a `computed` sample of `policy_snapshot_build_total` — the
       // cache-hit counterpart is metered in `snapshot`. The computed:cache_hit ratio is what proves
@@ -1019,7 +1080,7 @@ class PolicyServiceLive(
         .setGlobalPolicy(snap.global.extraAllowed.size, defaultDenyProfiles)
         .zipRight(logSnapshotChanged(household, snap))
         .zipRight(AppMetrics.recordSnapshotBuild("computed"))
-        .as(snap)
+        .as(snaps)
     }
 
   /**
@@ -1099,6 +1160,7 @@ class PolicyServiceLive(
       household: HouseholdId,
       mac: String,
       hostname: String,
+      dailyLimitsApply: Boolean,
   ): Task[PolicyDecision] =
     for {
       // #2107: scope the settings + device lookup to the router's household. The device's
@@ -1175,9 +1237,13 @@ class PolicyServiceLive(
                 // `todaysState` returns `Some` for any existing profile; default defensively to an
                 // empty state so a race that deletes the profile mid-decision degrades to allow-all
                 // rather than failing.
-                val dayState = state.getOrElse(
+                val rawDayState = state.getOrElse(
                   ProfileDayState(pid, today, None, 0, 0, None, blocked = false, None, Nil),
                 )
+                // #3050: the same daily-limit lift the snapshot's router variant applies.
+                val dayState    =
+                  if dailyLimitsApply then rawDayState
+                  else PolicyService.withoutDailyLimit(rawDayState)
 
                 // #1379: the daily-cap-exhausted condition the AllowedDuring carve gate keys off —
                 // read off the shared state (`dailyCapExhausted`) instead of re-folding the per-MAC
@@ -1769,6 +1835,28 @@ object PolicyService {
    * `blockReason` reports `Schedule` (higher precedence) yet the budget is still exhausted, so the
    * gate must read the raw cap condition, not the reason.
    */
+  /**
+   * #3050: `state` as a router with daily limits switched off sees it — the profile's daily limit
+   * lifted, exactly as if none were configured (`dailyLimitMinutes = None`, never exhausted,
+   * #1627). A whole-MAC `TimeLimit` block is lifted with it. Pause and schedule blocks outrank
+   * `TimeLimit` (`TimeStatusService.assemble`), so a state blocked for either keeps its block, and
+   * the lower-precedence `DefaultDeny` is re-applied downstream by [[computeBlockRules]] as usual.
+   * Usage is untouched: minutes on such a router still count toward the profile's daily total.
+   * Per-app and group budgets are untouched too (`perApp` / `perGroup`).
+   *
+   * The ONE definition of "daily limits off" — the snapshot variant and `decideDetailed` both call
+   * it (AGENTS.md#single-source-of-truth).
+   */
+  def withoutDailyLimit(state: ProfileDayState): ProfileDayState = {
+    val lifted = state.blockReason.contains(MacBlockReason.TimeLimit)
+    state.copy(
+      dailyLimitMinutes = None,
+      remainingMinutes = None,
+      blocked = if lifted then false else state.blocked,
+      blockReason = if lifted then None else state.blockReason,
+    )
+  }
+
   def dailyCapExhausted(state: ProfileDayState): Boolean =
     state.dailyLimitMinutes.exists(lim => state.usedMinutes >= lim + state.extensionMinutes)
 

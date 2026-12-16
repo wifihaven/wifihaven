@@ -87,12 +87,13 @@ object RouterWsRoutes {
               // has policy immediately (design §6.1). A snapshot-build failure must not tear the
               // socket down — log and carry on; the router still gets the next push-on-change and can
               // fall back to the REST poll.
-              registry.register(router.id, router.householdId, channel) *>
+              registry.register(router.id, router.householdId, channel, router.dailyLimitsApply) *>
                 ZIO.logInfo(s"router ws: connected router=${router.id}") *>
                 policy
                   // #2107: first-policy push is scoped to the router's household (same scoping as the
                   // REST /api/router/policy poll).
-                  .snapshot(router.householdId)
+                  // #3050: both router variants; the registry picks this router's.
+                  .snapshots(router.householdId)
                   // #2630: wrapped in the household it was built for. The registry checks it
                   // against the household it registered this router under, so a snapshot from the
                   // wrong household is refused rather than trusted from the caller.

@@ -66,11 +66,12 @@ object PolicySnapshotCacheSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedP
   ) extends PolicySnapshotPublisher {
     private val candidates: Set[HouseholdId] = targets ++ alsoTry + HouseholdId.Default
 
-    def publish(scoped: HouseholdScoped[PolicySnapshot]): UIO[Unit] =
+    // #3050: records the STANDARD variant — every assertion here is about the household's build.
+    def publish(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] =
       ZIO.foreachDiscard(candidates.toList) { hh =>
-        ZIO.foreachDiscard(scoped.forHousehold(hh))(snap => ref.update(_ :+ (hh, snap)))
+        ZIO.foreachDiscard(scoped.forHousehold(hh))(snaps => ref.update(_ :+ (hh, snaps.standard)))
       }
-    def targetHouseholds: UIO[Set[HouseholdId]]                     = ZIO.succeed(targets)
+    def targetHouseholds: UIO[Set[HouseholdId]]                      = ZIO.succeed(targets)
   }
 
   /**
