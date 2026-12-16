@@ -136,6 +136,7 @@ Wi-Fi is off after the flash. Enable both radios with WPA2/WPA3:
 ```sh
 for r in 0 1; do
   uci set wireless.radio$r.country='US'   # your country code
+  uci set wireless.radio$r.disabled='0'   # radios ship disabled
   uci set wireless.default_radio$r.ssid='YourNetwork-Car'
   uci set wireless.default_radio$r.encryption='sae-mixed'
   uci set wireless.default_radio$r.key='your-wifi-password'
@@ -269,6 +270,8 @@ The installer prompts, in order:
 3. Enrollment token: the `et_...` value.
 4. LAN prefix: detected from `network.lan.ipaddr`, `192.168.20.` here. Accept it.
 
+After enrolling, it may also offer to set DHCP `force=1` (y/N). Answering N is fine.
+
 On OpenWrt 25.12.6, apply the uhttpd fix in [§5.1](#51-block-page-crash-loops-after-the-agent-install) first, then verify per [`install-openwrt.md` §3](install-openwrt.md#3-verify). The installer can report success while the block page is down.
 
 Profiles, schedules, and blocklists come from the household, so devices assigned
@@ -316,7 +319,7 @@ apk add -u uhttpd uhttpd-mod-ubus uhttpd-mod-lua
 
 This setup is verified only on the GL-MT3000, but it should work on any travel
 router that runs vanilla OpenWrt and has enough free flash for the packages in
-§2.3 and the agent (about 8 MB of the overlay on the GL-MT3000). Only the flash
+§2.3 and the agent (about 8 MB of the overlay on our GL-MT3000). Only the flash
 procedure (§1) and the interface names in §3 should change per model. To find
 the USB uplink's name, run `ls /sys/class/net` with the phone plugged in, and use
 that name as the `device` of `usbwan` or `iphonewan`. Everything from §4 on
