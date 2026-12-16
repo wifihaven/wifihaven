@@ -10,6 +10,7 @@ vi.mock('@/api/client', () => ({
       list: vi.fn(),
       create: vi.fn(),
       delete: vi.fn(),
+      update: vi.fn(),
     },
   },
 }))
@@ -21,6 +22,7 @@ const existing: RouterSummary = {
   id: 'r1', name: 'home-gw', enrolled: false,
   lastSeenAt: null, lastEtag: null, createdAt: '2026-05-11T00:00:00Z',
   agentVersion: null,
+  dailyLimitsApply: true,
 }
 
 const createResp: CreateRouterResponse = {
@@ -132,6 +134,23 @@ describe('RoutersPage — #771 agent version', () => {
     render(<MemoryRouter><RoutersPage /></MemoryRouter>)
     await screen.findByText('home-gw')
     expect(screen.queryByTestId('router-agent-version')).toBeNull()
+  })
+})
+
+describe('RoutersPage — #3050 daily time limits per router', () => {
+  it('shows the switch on, and turning it off PATCHes the router and reflects the result', async () => {
+    (api.routers.update as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...existing, dailyLimitsApply: false,
+    })
+    const user = userEvent.setup()
+    render(<MemoryRouter><RoutersPage /></MemoryRouter>)
+    const box = (await screen.findByTestId('router-daily-limits')) as HTMLInputElement
+    expect(box.checked).toBe(true)
+    await user.click(box)
+    expect(api.routers.update).toHaveBeenCalledWith('r1', { dailyLimitsApply: false })
+    await waitFor(() => {
+      expect((screen.getByTestId('router-daily-limits') as HTMLInputElement).checked).toBe(false)
+    })
   })
 })
 

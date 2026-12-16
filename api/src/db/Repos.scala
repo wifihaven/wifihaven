@@ -1293,6 +1293,12 @@ trait RouterRepo {
    */
   def countSeenSince(cutoff: Instant): Task[Int]
 
+  /**
+   * #3050: set whether profile daily time limits apply on router `id`, scoped to `household`.
+   * Returns false when no router with that id exists in the household (the route maps it to 404).
+   */
+  def setDailyLimitsApply(id: RouterId, household: HouseholdId, value: Boolean): Task[Boolean]
+
   def delete(id: RouterId): Task[Unit]
 }
 
@@ -3098,6 +3104,7 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
         Option[String],
         Option[Instant],
         HouseholdId,
+        Boolean,
     )
   private def toR(r: R)                           =
     Router(
@@ -3111,9 +3118,10 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
       r._8,
       r._9.map(_.toString),
       r._10,
+      r._11,
     )
   private val cols                                =
-    fr"id,name,enrollment_token_hash,token_hash,last_seen_at,last_etag,created_at,agent_version,enrollment_expires_at,household_id"
+    fr"id,name,enrollment_token_hash,token_hash,last_seen_at,last_etag,created_at,agent_version,enrollment_expires_at,household_id,daily_limits_apply"
   // #2083: default TTL for a freshly-created enrollment token.
   private val EnrollmentTtl                       = fr"INTERVAL '1 hour'"
   // #2108: every router column, AND-scoped to one household. Index-backed by
@@ -3193,6 +3201,9 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
         .unique
         .transact(xa),
     )
+  def setDailyLimitsApply(id: RouterId, household: HouseholdId, value: Boolean)      =
+    (fr"UPDATE routers SET daily_limits_apply=$value WHERE id=$id AND" ++
+      SqlFragments.householdEq(household)).update.run.transact(xa).map(_ > 0)
   def delete(id: RouterId)                                                           =
     sql"DELETE FROM routers WHERE id=$id".update.run.transact(xa).unit
 }

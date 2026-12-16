@@ -1,7 +1,7 @@
 package wifihaven.api.routes
 
 import wifihaven.api.metrics.AppMetrics
-import wifihaven.api.policy.{HouseholdScoped, PolicySnapshotPublisher}
+import wifihaven.api.policy.{HouseholdScoped, PolicySnapshotPublisher, PolicySnapshots}
 import wifihaven.shared.PolicySnapshot
 import wifihaven.shared.types.{ETag, HouseholdId, RouterId}
 import zio.*
@@ -45,7 +45,29 @@ trait RouterWsRegistry {
    * Refreshes the active-connections gauge. `household` is the authenticated router's household
    * (#2619), retained so a delivery can be checked against the snapshot's household.
    */
-  def register(id: RouterId, household: HouseholdId, channel: WebSocketChannel): UIO[Unit]
+  /**
+   * #3050: `dailyLimitsApply` is the router's own flag at connect time; it picks which
+   * [[PolicySnapshots]] variant this router is pushed. Kept current by [[setDailyLimitsApply]].
+   */
+  def register(
+      id: RouterId,
+      household: HouseholdId,
+      channel: WebSocketChannel,
+      dailyLimitsApply: Boolean = true,
+  ): UIO[Unit]
+
+  /**
+   * #3050: record a change to a connected router's `dailyLimitsApply`, so later pushes pick the
+   * right variant. A no-op for a router that is not connected (it reads the flag on connect).
+   */
+  def setDailyLimitsApply(id: RouterId, dailyLimitsApply: Boolean): UIO[Unit]
+
+  /**
+   * #3050: push `scoped`'s variant for router `id` to each of its connected channels. Used when the
+   * router's own variant changes without the household's snapshots moving (its flag was toggled),
+   * which the push-on-ETag-move path in `PolicyService.reevaluate` would never send.
+   */
+  def pushPolicyToRouter(id: RouterId, scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit]
 
   /** Drop a closed/closing channel for `id`. Refreshes the active-connections gauge. */
   def deregister(id: RouterId, channel: WebSocketChannel): UIO[Unit]
@@ -84,7 +106,7 @@ trait RouterWsRegistry {
    * The scoping is not an `if` inside this method: the snapshot cannot be read out of `scoped`
    * without naming a recipient household, so an unscoped fan-out does not compile.
    */
-  def publishPolicy(scoped: HouseholdScoped[PolicySnapshot]): UIO[Unit]
+  def publishPolicy(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit]
 
   /**
    * #1849: push the current snapshot to a single freshly-connected channel (design §6.1 first-
@@ -108,14 +130,19 @@ trait RouterWsRegistry {
   def pushPolicyTo(
       id: RouterId,
       channel: WebSocketChannel,
-      scoped: HouseholdScoped[PolicySnapshot],
+      scoped: HouseholdScoped[PolicySnapshots],
   ): UIO[Unit]
 }
 
 object RouterWsRegistry {
 
   /** One router's live connection state: the household it authenticated as, and its channel(s). */
-  private[routes] final case class Conn(household: HouseholdId, channels: Set[WebSocketChannel])
+  private[routes] final case class Conn(
+      household: HouseholdId,
+      channels: Set[WebSocketChannel],
+      // #3050: which `PolicySnapshots` variant this router is pushed.
+      dailyLimitsApply: Boolean = true,
+  )
 
   /**
    * `onDelivered` is the #2619 delivery sink: called with `(routerId, etag)` after a `policy` frame
@@ -156,11 +183,16 @@ final class RouterWsRegistryLive(
   // adding alongside it. The superseded channels are shut down (best-effort — a half-open socket may
   // never respond) so their server-side fiber unwinds and the `ensuring` teardown in RouterWsRoutes
   // runs; that late deregister is channel-identity-scoped, so it cannot remove the replacement.
-  def register(id: RouterId, household: HouseholdId, channel: WebSocketChannel): UIO[Unit] =
+  def register(
+      id: RouterId,
+      household: HouseholdId,
+      channel: WebSocketChannel,
+      dailyLimitsApply: Boolean = true,
+  ): UIO[Unit] =
     state
       .modify { m =>
         val superseded = m.get(id).map(_.channels).getOrElse(Set.empty) - channel
-        val next       = m.updated(id, Conn(household, Set(channel)))
+        val next       = m.updated(id, Conn(household, Set(channel), dailyLimitsApply))
         ((superseded, next), next)
       }
       .flatMap { case (superseded, next) =>
@@ -188,6 +220,14 @@ final class RouterWsRegistryLive(
       }
       .flatMap(publishActive)
 
+  def setDailyLimitsApply(id: RouterId, dailyLimitsApply: Boolean): UIO[Unit] =
+    state.update(m =>
+      m.get(id).fold(m)(c => m.updated(id, c.copy(dailyLimitsApply = dailyLimitsApply))),
+    )
+
+  def pushPolicyToRouter(id: RouterId, scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] =
+    channelsFor(id).flatMap(chs => ZIO.foreachDiscard(chs)(ch => pushPolicyTo(id, ch, scoped)))
+
   def channelsFor(id: RouterId): UIO[Set[WebSocketChannel]] =
     state.get.map(_.get(id).map(_.channels).getOrElse(Set.empty))
 
@@ -198,7 +238,7 @@ final class RouterWsRegistryLive(
     state.get.map(_.valuesIterator.map(_.channels.size).sum)
 
   // The `PolicySnapshotPublisher` sink PolicyService.reevaluate pushes changed snapshots to.
-  def publish(scoped: HouseholdScoped[PolicySnapshot]): UIO[Unit] =
+  def publish(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] =
     publishPolicy(scoped)
 
   // #2630: the households with at least one connected router — the set `PolicyService.reevaluate`
@@ -209,43 +249,49 @@ final class RouterWsRegistryLive(
   def targetHouseholds: UIO[Set[HouseholdId]] =
     state.get.map(_.valuesIterator.filter(_.channels.nonEmpty).map(_.household).toSet)
 
-  def publishPolicy(scoped: HouseholdScoped[PolicySnapshot]): UIO[Unit] =
+  def publishPolicy(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] =
     state.get.flatMap { m =>
       // Recipients FIRST, payload second. `forHousehold` is the only way to a snapshot, so a router
       // in another household is not "filtered out" here — it is unreachable from this method, and
       // the unscoped version of this loop does not typecheck (#2630).
+      // #3050: each recipient gets its own router variant.
       val recipients = m.toList.flatMap { case (id, conn) =>
-        scoped.forHousehold(conn.household).map(snap => (id, conn.channels, snap))
+        scoped
+          .forHousehold(conn.household)
+          .map(snaps => (id, conn.channels, snaps.forRouter(conn.dailyLimitsApply)))
       }
-      // Serialise once for the whole household, as the pre-#2630 broadcast did — and not at all
-      // when this household has no connected router, which with many tenants is now the common case
-      // for any given push.
-      recipients.headOption.fold(ZIO.unit) { case (_, _, snap) =>
-        val frame = RouterWsRegistry.policyFrameText(snap)
-        ZIO.foreachDiscard(recipients) { case (id, channels, _) =>
-          ZIO.foreachDiscard(channels)(ch =>
-            sendPolicyFrame(id, ch, frame, snap, deregisterOnFailure = true),
-          )
-        }
+      // Serialise once per distinct variant for the whole household (at most two), as the
+      // pre-#2630 broadcast did once — and not at all when this household has no connected router,
+      // which with many tenants is now the common case for any given push.
+      val frames     = recipients
+        .map(_._3)
+        .distinctBy(_.etag)
+        .map(s => s.etag -> RouterWsRegistry.policyFrameText(s))
+        .toMap
+      ZIO.foreachDiscard(recipients) { case (id, channels, snap) =>
+        ZIO.foreachDiscard(channels)(ch =>
+          sendPolicyFrame(id, ch, frames(snap.etag), snap, deregisterOnFailure = true),
+        )
       }
     }
 
   def pushPolicyTo(
       id: RouterId,
       channel: WebSocketChannel,
-      scoped: HouseholdScoped[PolicySnapshot],
+      scoped: HouseholdScoped[PolicySnapshots],
   ): UIO[Unit] =
     // The recipient household is read from the REGISTRY, never taken from the caller — a caller
     // that could assert its own household could assert the wrong one, which is the bug (#2630).
-    state.get.map(_.get(id).map(_.household)).flatMap {
-      case None     =>
+    state.get.map(_.get(id)).flatMap {
+      case None       =>
         AppMetrics.recordWsPolicyPush("unregistered") *>
           ZIO.logWarning(
             s"router ws: refusing first-policy push to unregistered router=$id - no registry " +
               "entry, so the recipient household cannot be established",
           )
-      case Some(hh) =>
-        scoped.forHousehold(hh) match {
+      case Some(conn) =>
+        val hh = conn.household
+        scoped.forHousehold(hh).map(_.forRouter(conn.dailyLimitsApply)) match {
           case None       =>
             // A caller bug on this path, not a steady state: RouterWsRoutes reads
             // `policy.snapshot(router.householdId)`. Loud, and nothing is sent.

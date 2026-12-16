@@ -2076,6 +2076,11 @@ case class Router(
     // single-install backfill household so pre-multi-tenant rows and non-DB
     // constructions stay tenant-safe.
     householdId: HouseholdId = HouseholdId.Default,
+    // #3050: when false, the snapshot served to THIS router is built as if no profile had a daily
+    // limit, so nobody is whole-MAC blocked for `TimeLimit` on it (e.g. a car travel router).
+    // Minutes used on it still count toward the profile's daily total. Server-side only — never on
+    // the router wire.
+    dailyLimitsApply: Boolean = true,
 ) derives JsonCodec
 
 case class TrafficReport(
@@ -2257,7 +2262,12 @@ case class RouterSummary(
     // #771: agent package version reported on the most recent policy fetch
     // (or NULL for routers that haven't polled with a version-aware agent).
     agentVersion: Option[String] = None,
+    // #3050: whether profile daily time limits are enforced on this router.
+    dailyLimitsApply: Boolean = true,
 ) derives JsonCodec
+
+// #3050: body of `PATCH /api/admin/routers/{id}`. Every field optional; an absent field is unchanged.
+case class UpdateRouterRequest(dailyLimitsApply: Option[Boolean] = None) derives JsonCodec
 
 case class RegisterRouterRequest(
     enrollmentToken: EnrollmentToken,

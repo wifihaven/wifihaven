@@ -69,7 +69,8 @@ object RouterRoutes {
             // #2107: the snapshot is scoped to the router's household (resolved from the token by
             // #2106). WIRE UNCHANGED — household_id never appears on the payload; for a single-
             // household install this is byte-identical to the old global snapshot.
-            snap   <- policy.snapshot(router.householdId).mapError(ApiError.Db(_))
+            // #3050: the router's own variant (daily limits lifted when it has them switched off).
+            snap   <- policy.snapshotFor(router).mapError(ApiError.Db(_))
             ifNoneMatch  = req
               .header(Header.IfNoneMatch)
               .map(_.renderedValue)
@@ -178,7 +179,8 @@ object RouterRoutes {
             result <- policy
               // #2107: scope the per-host decision to the router's household, so a MAC that exists
               // in another household never resolves the other tenant's device/profile row here.
-              .decide(router.householdId, dreq.mac.value, dreq.hostname.value)
+              // #3050: and honour this router's own `dailyLimitsApply`, as its snapshot does.
+              .decideFor(router, dreq.mac.value, dreq.hostname.value)
               .mapError(ApiError.Db(_))
             _      <- ZIO
               .when(result.decision == ConnectionDecision.Block) {
@@ -309,7 +311,7 @@ object AdminRouterRoutes {
         },
     )
 
-  private def toSummary(r: Router): RouterSummary =
+  private[routes] def toSummary(r: Router): RouterSummary =
     RouterSummary(
       id = r.id,
       name = r.name,
@@ -318,6 +320,7 @@ object AdminRouterRoutes {
       lastEtag = r.lastEtag,
       createdAt = r.createdAt,
       agentVersion = r.agentVersion,
+      dailyLimitsApply = r.dailyLimitsApply,
     )
 
   private def newEnrollmentToken(): String = {
@@ -325,4 +328,65 @@ object AdminRouterRoutes {
     new SecureRandom().nextBytes(bytes)
     "et_" + Base64.getUrlEncoder.withoutPadding.encodeToString(bytes)
   }
+}
+
+/**
+ * #3050: admin-only per-router settings (`PATCH /api/admin/routers/{id}`). Separate from
+ * [[AdminRouterRoutes]] because it needs the policy service and the ws registry — toggling a
+ * router's settings changes which snapshot variant it is served, and a connected router has to be
+ * pushed that variant.
+ */
+object AdminRouterSettingsRoutes {
+  def routes(
+      auth: AuthService,
+      routerRepo: RouterRepo,
+      policy: PolicyService,
+      wsRegistry: RouterWsRegistry,
+  ): Routes[Any, Response] =
+    Routes(
+      // #3050: per-router settings. Today the only one is `dailyLimitsApply` — whether profile daily
+      // time limits are enforced on this router (off for e.g. a car travel router).
+      Method.PATCH / "api" / "admin" / "routers" / string("id") ->
+        handler { (id: String, req: Request) =>
+          val handle: ZIO[Any, ApiError, Response] = for {
+            claims  <- requireAdmin(req, auth)
+            uid     <- ZIO
+              .attempt(RouterId(UUID.fromString(id)))
+              .orElseFail(ApiError.BadRequest("bad uuid"))
+            body    <- req.body.asString.orElseFail(ApiError.BadRequest(""))
+            upd     <- ZIO
+              .fromEither(body.fromJson[UpdateRouterRequest])
+              .mapError(ApiError.DecodeFailure(_))
+            // Same tenancy rule as DELETE: a router outside the admin's household is a 404.
+            router  <- routerRepo
+              .findById(uid)
+              .mapError(ApiError.Db(_))
+              .flatMap(ZIO.fromOption(_).orElseFail(ApiError.NotFound("Router not found")))
+              .filterOrFail(_.householdId == claims.hh)(ApiError.NotFound("Router not found"))
+            updated <- upd.dailyLimitsApply match {
+              case Some(v) if v != router.dailyLimitsApply =>
+                for {
+                  _ <- routerRepo
+                    .setDailyLimitsApply(uid, claims.hh, v)
+                    .mapError(ApiError.Db(_))
+                    // deleted between the read above and this write
+                    .filterOrFail(identity)(ApiError.NotFound("Router not found"))
+                  // The household's snapshots do not move — only which variant THIS router is
+                  // served — so no ETag moves and `invalidate` would push nothing. The REST poll
+                  // picks the new variant up on its next request (the router is re-read per
+                  // request); a connected ws router is told here, and pushed its new variant now.
+                  _ <- wsRegistry.setDailyLimitsApply(uid, v)
+                  _ <- policy
+                    .snapshots(claims.hh)
+                    .flatMap(s => wsRegistry.pushPolicyToRouter(uid, HouseholdScoped(claims.hh, s)))
+                    .catchAllCause(c =>
+                      ZIO.logWarningCause(s"router settings: policy push failed router=$uid", c),
+                    )
+                } yield router.copy(dailyLimitsApply = v)
+              case _                                       => ZIO.succeed(router)
+            }
+          } yield Response.json(AdminRouterRoutes.toSummary(updated).toJson)
+          handle.mapError(ErrorMapper.errorToResponse)
+        },
+    )
 }

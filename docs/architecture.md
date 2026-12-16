@@ -340,6 +340,23 @@ for usage attribution (§7.2). It is **never** the enforcement plane.
 > bounded property of the resolve-time-population mechanism per
 > [#1786](https://github.com/wifihaven/wifihaven/issues/1786).
 
+#### Per-router variant: daily limits off (#3050)
+
+A router can have profile daily time limits switched off
+(`routers.daily_limits_apply = false`, toggled by `PATCH /api/admin/routers/{id}`)
+— the motivating case is a car travel router in the same household as home.
+`PolicyService` builds **two** snapshots per household in one pass from the
+same reads (`PolicySnapshots`): `standard`, and `withoutDailyLimits`, in which
+every profile's day state goes through `PolicyService.withoutDailyLimit`
+(daily limit lifted as if unconfigured, so no `TimeLimit` whole-MAC block).
+The REST poll (`snapshotFor(router)`), the ws push (the registry picks each
+connected router's variant), `/api/router/decision` (`decideFor`) and the block
+page (`GET /api/blocked`, via the `bpt` token's router) all use the router's own
+variant. Pause, schedules, app rules and per-app / group
+budgets are unchanged on it, and **minutes used on such a router still count
+toward the profile's daily total** (decided 2026-12). The wire shape is
+unchanged: the router never learns which variant it got or why.
+
 ### 0.3 The global policy layer (#1308)
 
 Fleet-wide policy is carried **once** in `snapshot.global`, not copied into
