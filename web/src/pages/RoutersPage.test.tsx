@@ -154,6 +154,60 @@ describe('RoutersPage — #3050 daily time limits per router', () => {
   })
 })
 
+describe('RoutersPage — #3062 rename a router', () => {
+  it('renames a router inline: Rename, type, Save PATCHes the trimmed name and shows it', async () => {
+    (api.routers.update as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...existing, name: 'Home',
+    })
+    const user = userEvent.setup()
+    render(<MemoryRouter><RoutersPage /></MemoryRouter>)
+    await screen.findByText('home-gw')
+    await user.click(screen.getByRole('button', { name: /rename home-gw/i }))
+    const input = screen.getByTestId('router-rename-input') as HTMLInputElement
+    expect(input.value).toBe('home-gw')
+    await user.clear(input)
+    await user.type(input, '  Home  ')
+    await user.click(screen.getByRole('button', { name: /^save$/i }))
+    expect(api.routers.update).toHaveBeenCalledWith('r1', { name: 'Home' })
+    expect(await screen.findByText('Home')).toBeInTheDocument()
+    expect(screen.queryByTestId('router-rename-input')).toBeNull()
+  })
+
+  it('Enter saves and Escape cancels without a request', async () => {
+    (api.routers.update as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...existing, name: 'Ski house',
+    })
+    const user = userEvent.setup()
+    render(<MemoryRouter><RoutersPage /></MemoryRouter>)
+    await screen.findByText('home-gw')
+
+    await user.click(screen.getByRole('button', { name: /rename home-gw/i }))
+    await user.type(screen.getByTestId('router-rename-input'), ' x{Escape}')
+    expect(screen.queryByTestId('router-rename-input')).toBeNull()
+    expect(api.routers.update).not.toHaveBeenCalled()
+    expect(screen.getByText('home-gw')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /rename home-gw/i }))
+    const input = screen.getByTestId('router-rename-input')
+    await user.clear(input)
+    await user.type(input, 'Ski house{Enter}')
+    expect(api.routers.update).toHaveBeenCalledWith('r1', { name: 'Ski house' })
+    expect(await screen.findByText('Ski house')).toBeInTheDocument()
+  })
+
+  it('does not send a blank name, and keeps the editor open with an error', async () => {
+    const user = userEvent.setup()
+    render(<MemoryRouter><RoutersPage /></MemoryRouter>)
+    await screen.findByText('home-gw')
+    await user.click(screen.getByRole('button', { name: /rename home-gw/i }))
+    await user.clear(screen.getByTestId('router-rename-input'))
+    await user.click(screen.getByRole('button', { name: /^save$/i }))
+    expect(api.routers.update).not.toHaveBeenCalled()
+    expect(screen.getByTestId('router-rename-input')).toBeInTheDocument()
+    expect(screen.getByText(/name is required/i)).toBeInTheDocument()
+  })
+})
+
 describe('RoutersPage — #2235 deep link to the enroll dialog', () => {
   // The install script (openwrt/install.sh) links straight to ${BLOCK_PAGE_URL}/routers?add=1
   // so the operator lands on the open "Enroll a Router" dialog with no extra clicks.
