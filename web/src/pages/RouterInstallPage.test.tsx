@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 // #2234 — the copy affordance delegates to the shared clipboard helper (secure-context
@@ -87,7 +87,7 @@ describe('RouterInstallPage — #2234 post-registration router-install page', ()
     // linked from every card so the operator can actually flash the box.
     renderPage()
     const links = screen.getAllByRole('link', { name: /Flash .* install guide/i })
-    expect(links.length).toBe(3)
+    expect(links.length).toBe(4)
     for (const link of links) {
       expect(link.getAttribute('href')).toMatch(/^https:\/\/wifihaven\.net\/install\//)
       expect(link).toHaveAttribute('target', '_blank')
@@ -100,8 +100,20 @@ describe('RouterInstallPage — #2234 post-registration router-install page', ()
         'https://wifihaven.net/install/flint2',
         'https://wifihaven.net/install/flint',
         'https://wifihaven.net/install/wax206',
+        'https://wifihaven.net/install/beryl-ax',
       ]),
     )
+  })
+
+  it('lists the Beryl AX as a travel router, not a home router', () => {
+    // The Beryl AX (GL-MT3000) guide shipped in #3054 but the in-app list didn't show it. It's a
+    // second router for a car or a trip, so it sits under "Other supported hardware", labelled
+    // as travel, never in a recommended home tier.
+    renderPage()
+    const other = screen.getByRole('list', { name: /Other supported hardware/i })
+    expect(within(other).getByText(/Beryl AX \(GL-MT3000\)/)).toBeInTheDocument()
+    expect(within(other).getByText(/Travel — second router/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Beryl AX/)).toHaveLength(1)
   })
 
   it('links each suggested router to Amazon with the wifihaven-20 affiliate tag', () => {
