@@ -196,7 +196,7 @@ object PolicySharedDeviceSpec
           _  <- seedProfileless(SharedMac)
           _  <- markShared(SharedMac)
           ps <- makePsAt(TestClock.schoolDayAfternoon)
-          d  <- ps.decideDetailed(HouseholdId.Default, SharedMac, Host, dailyLimitsApply = true)
+          d  <- ps.decideDetailed(HouseholdId.Default, SharedMac, Host, RouterVariant.Standard)
         } yield assertTrue(
           d.response.decision == ConnectionDecision.Block,
           d.response.reason == "checked_out",
@@ -210,7 +210,7 @@ object PolicySharedDeviceSpec
           _  <- seedProfileless(SharedMac)
           _  <- setUnmanagedPolicy("block")
           ps <- makePsAt(TestClock.schoolDayAfternoon)
-          d  <- ps.decideDetailed(HouseholdId.Default, SharedMac, Host, dailyLimitsApply = true)
+          d  <- ps.decideDetailed(HouseholdId.Default, SharedMac, Host, RouterVariant.Standard)
         } yield assertTrue(
           d.response.decision == ConnectionDecision.Block,
           d.response.reason == BlockReason.asWire(MacBlockReason.Unmanaged),
@@ -221,7 +221,7 @@ object PolicySharedDeviceSpec
           _  <- cleanDb
           _  <- seedProfileless(SharedMac)
           ps <- makePsAt(TestClock.schoolDayAfternoon)
-          d  <- ps.decideDetailed(HouseholdId.Default, SharedMac, Host, dailyLimitsApply = true)
+          d  <- ps.decideDetailed(HouseholdId.Default, SharedMac, Host, RouterVariant.Standard)
         } yield assertTrue(
           d.response.decision == ConnectionDecision.Allow,
           d.response.reason == BlockReason.asWire(BlockReason.NoProfile),
@@ -235,7 +235,7 @@ object PolicySharedDeviceSpec
           _   <- pr.setPaused(kid, true)
           _   <- seedCheckedIn(SharedMac, kid)
           ps  <- makePsAt(TestClock.schoolDayAfternoon)
-          d   <- ps.decideDetailed(HouseholdId.Default, SharedMac, Host, dailyLimitsApply = true)
+          d   <- ps.decideDetailed(HouseholdId.Default, SharedMac, Host, RouterVariant.Standard)
         } yield assertTrue(
           d.response.decision == ConnectionDecision.Block,
           d.response.reason == BlockReason.asWire(MacBlockReason.Paused),

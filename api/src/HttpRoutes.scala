@@ -228,6 +228,8 @@ object HttpRoutes {
           sharedDevRepo,
           timeStatus,
           clock,
+          routerRepo,
+          wsRegistry,
         )
 
       val statsRoutes: Routes[Any, Response] =
@@ -393,12 +395,17 @@ object HttpRoutes {
       sharedDeviceRepo: SharedDeviceRepo,
       timeStatus: wifihaven.api.policy.TimeStatusService,
       clock: Clock,
+      routerRepo: RouterRepo,
+      wsRegistry: RouterWsRegistry,
   ): Routes[Any, Response] = {
     // #2848: a device write can move a device in or out of sharing, and a check-in/out moves
     // `devices.profile_id`: invalidate the snapshot and nudge both the Devices page and the
     // household's `sharedDevices` subscribers.
+    // #3064: and, once every device seen on a new router is assigned, end that router's allowance
+    // for devices with no profile.
     val deviceChanged: wifihaven.shared.types.HouseholdId => UIO[Unit] = hh =>
-      policy.invalidate(hh) <* spaEventBus.deviceHolderChanged(hh)
+      policy.invalidate(hh) <* spaEventBus.deviceHolderChanged(hh) <*
+        UnassignedDevicesAllowance.settle(routerRepo, policy, wsRegistry)(hh)
     VersionRoutes.routes(wifihaven.api.BuildInfo.fromEnv) ++
       AuthRoutes.routes(auth, userRepo, upRepo, loginRateLimiter) ++
       // #2308: forgot-password request (public) + token consume / reset (public). Both rate-

@@ -845,6 +845,8 @@ trait DeviceRepo {
       ip: Option[IpAddress],
       at: Instant,
       household: HouseholdId = HouseholdId.Default,
+      // #3064: the router that saw it, recorded as `devices.last_router_id`. None leaves it as is.
+      router: Option[RouterId] = None,
   ): Task[Int]
 
   /**
@@ -857,6 +859,8 @@ trait DeviceRepo {
       items: List[(MacAddress, Option[IpAddress])],
       at: Instant,
       household: HouseholdId = HouseholdId.Default,
+      // #3064: as for [[touchLastSeen]].
+      router: Option[RouterId] = None,
   ): Task[Int]
 
   /**
@@ -869,6 +873,8 @@ trait DeviceRepo {
       ip: Option[IpAddress],
       at: Instant,
       household: HouseholdId = HouseholdId.Default,
+      // #3064: as for [[touchLastSeen]].
+      router: Option[RouterId] = None,
   ): Task[DeviceId]
 
   /**
@@ -1249,6 +1255,9 @@ trait RouterRepo {
       name: String,
       enrollmentTokenHash: Sha256Hex,
       householdId: HouseholdId = HouseholdId.Default,
+      // #3064: the admin create route passes true, so a new router starts out letting devices with
+      // no profile online until they are all assigned.
+      allowUnassignedDevices: Boolean = false,
   ): Task[RouterId]
   def completeEnrollment(id: RouterId, tokenHash: Sha256Hex): Task[Unit]
   def touch(id: RouterId, etag: Option[ETag], agentVersion: Option[String]): Task[Unit]
@@ -1304,6 +1313,19 @@ trait RouterRepo {
    * Returns false when no router with that id exists in the household (the route maps it to 404).
    */
   def rename(id: RouterId, household: HouseholdId, name: String): Task[Boolean]
+
+  /**
+   * #3064: set whether devices with no profile may get online through router `id`, scoped to
+   * `household`. Returns false when no router with that id exists in the household.
+   */
+  def setAllowUnassignedDevices(id: RouterId, household: HouseholdId, value: Boolean): Task[Boolean]
+
+  /**
+   * #3064: turn `allow_unassigned_devices` off on every router in `household` that has it on, has
+   * at least one device last seen on it, and has no device last seen on it that is still unassigned
+   * (no profile and not shared). Returns the routers it turned off.
+   */
+  def closeSettledUnassignedAllowances(household: HouseholdId): Task[List[RouterId]]
 
   def delete(id: RouterId): Task[Unit]
 }
@@ -2523,13 +2545,15 @@ class DeviceRepoLive(xa: Transactor[Task], clock: wifihaven.shared.Clock) extend
       ip: Option[IpAddress],
       at: Instant,
       household: HouseholdId = HouseholdId.Default,
+      router: Option[RouterId] = None,
   ) =
     // #1511 SSOT: route through the batch primitive so the UPDATE template lives in one place.
-    touchLastSeenBatch(List((mac, ip)), at, household)
+    touchLastSeenBatch(List((mac, ip)), at, household, router)
   def touchLastSeenBatch(
       items: List[(MacAddress, Option[IpAddress])],
       at: Instant,
       household: HouseholdId = HouseholdId.Default,
+      router: Option[RouterId] = None,
   ) =
     if items.isEmpty then ZIO.succeed(0)
     else
@@ -2539,9 +2563,11 @@ class DeviceRepoLive(xa: Transactor[Task], clock: wifihaven.shared.Clock) extend
         // a future operator query would care about. (#1511)
         // #2108: the UPDATE is AND-scoped to `household` (constant per batch — the router's), so an
         // ingest can only refresh its own household's device rows.
-        Update[(Option[IpAddress], Instant, HouseholdId, MacAddress)](
-          "UPDATE devices SET last_seen_ip=COALESCE(?,last_seen_ip),last_seen_at=? WHERE household_id=? AND mac=?",
-        ).updateMany(items.map { case (mac, ip) => (ip, at, household, mac) }).transact(xa),
+        // #3064: `last_router_id` follows the router that reported the sighting.
+        Update[(Option[IpAddress], Instant, Option[RouterId], HouseholdId, MacAddress)](
+          "UPDATE devices SET last_seen_ip=COALESCE(?,last_seen_ip),last_seen_at=?,last_router_id=COALESCE(?,last_router_id) WHERE household_id=? AND mac=?",
+        ).updateMany(items.map { case (mac, ip) => (ip, at, router, household, mac) })
+          .transact(xa),
       )
   def upsertUnknown(
       mac: MacAddress,
@@ -2549,6 +2575,7 @@ class DeviceRepoLive(xa: Transactor[Task], clock: wifihaven.shared.Clock) extend
       ip: Option[IpAddress],
       at: Instant,
       household: HouseholdId = HouseholdId.Default,
+      router: Option[RouterId] = None,
   ) =
     DbMetrics.timed("device.upsertUnknown")(
       // #2108: new-device discovery, constructively keyed by `household` (the router's). A first-seen
@@ -2557,11 +2584,12 @@ class DeviceRepoLive(xa: Transactor[Task], clock: wifihaven.shared.Clock) extend
       // uq_devices_household_mac). Never lookup-and-reject (design §3.2.2).
       // #2843: no profile_id column — a discovered device starts unassigned (NULL default), and only
       // `DeviceAssignment.assign` ever sets it.
-      sql"""INSERT INTO devices(mac,name,last_seen_ip,last_seen_at,household_id)
-          VALUES($mac,$name,$ip,$at,$household)
+      sql"""INSERT INTO devices(mac,name,last_seen_ip,last_seen_at,household_id,last_router_id)
+          VALUES($mac,$name,$ip,$at,$household,$router)
           ON CONFLICT(household_id,mac) DO UPDATE
           SET last_seen_ip=COALESCE(EXCLUDED.last_seen_ip,devices.last_seen_ip),
-              last_seen_at=EXCLUDED.last_seen_at
+              last_seen_at=EXCLUDED.last_seen_at,
+              last_router_id=COALESCE(EXCLUDED.last_router_id,devices.last_router_id)
           RETURNING id"""
         .query[DeviceId]
         .unique
@@ -3111,8 +3139,9 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
         Option[Instant],
         HouseholdId,
         Boolean,
+        Boolean,
     )
-  private def toR(r: R)                           =
+  private def toR(r: R)                                                     =
     Router(
       r._1,
       r._2,
@@ -3125,14 +3154,15 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
       r._9.map(_.toString),
       r._10,
       r._11,
+      r._12,
     )
-  private val cols                                =
-    fr"id,name,enrollment_token_hash,token_hash,last_seen_at,last_etag,created_at,agent_version,enrollment_expires_at,household_id,daily_limits_apply"
+  private val cols                                                          =
+    fr"id,name,enrollment_token_hash,token_hash,last_seen_at,last_etag,created_at,agent_version,enrollment_expires_at,household_id,daily_limits_apply,allow_unassigned_devices"
   // #2083: default TTL for a freshly-created enrollment token.
-  private val EnrollmentTtl                       = fr"INTERVAL '1 hour'"
+  private val EnrollmentTtl                                                 = fr"INTERVAL '1 hour'"
   // #2108: every router column, AND-scoped to one household. Index-backed by
   // V65's idx_routers_household.
-  def listAllForHousehold(household: HouseholdId) =
+  def listAllForHousehold(household: HouseholdId)                           =
     (fr"SELECT " ++ cols ++ fr" FROM routers WHERE" ++ SqlFragments.householdEq(
       household,
     ) ++ fr"ORDER BY created_at")
@@ -3140,7 +3170,7 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
       .map(toR)
       .to[List]
       .transact(xa)
-  def findById(id: RouterId)                      =
+  def findById(id: RouterId)                                                =
     (fr"SELECT " ++ cols ++ fr" FROM routers WHERE id=$id")
       .query[R]
       .map(toR)
@@ -3149,14 +3179,14 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
   // #2083: an enrollment token past its TTL no longer matches, even though the hash
   // column itself isn't cleared until first use — a leaked but never-redeemed token
   // stops being valid after 1h instead of indefinitely.
-  def findByEnrollmentTokenHash(h: Sha256Hex)     =
+  def findByEnrollmentTokenHash(h: Sha256Hex)                               =
     (fr"SELECT " ++ cols ++
       fr" FROM routers WHERE enrollment_token_hash=$h AND enrollment_expires_at > NOW()")
       .query[R]
       .map(toR)
       .option
       .transact(xa)
-  def findByTokenHash(h: Sha256Hex)               =
+  def findByTokenHash(h: Sha256Hex)                                         =
     DbMetrics.timed("router.findByTokenHash")(
       (fr"SELECT " ++ cols ++ fr" FROM routers WHERE token_hash=$h")
         .query[R]
@@ -3164,17 +3194,23 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
         .option
         .transact(xa),
     )
-  def create(name: String, enrollmentTokenHash: Sha256Hex, householdId: HouseholdId) =
-    (fr"INSERT INTO routers(name,enrollment_token_hash,enrollment_expires_at,household_id)" ++
-      fr"VALUES($name,$enrollmentTokenHash,NOW() + " ++ EnrollmentTtl ++ fr",$householdId) RETURNING id")
+  def create(
+      name: String,
+      enrollmentTokenHash: Sha256Hex,
+      householdId: HouseholdId,
+      allowUnassignedDevices: Boolean,
+  ) =
+    (fr"INSERT INTO routers(name,enrollment_token_hash,enrollment_expires_at,household_id,allow_unassigned_devices)" ++
+      fr"VALUES($name,$enrollmentTokenHash,NOW() + " ++ EnrollmentTtl ++
+      fr",$householdId,$allowUnassignedDevices) RETURNING id")
       .query[RouterId]
       .unique
       .transact(xa)
-  def completeEnrollment(id: RouterId, tokenHash: Sha256Hex)                         =
+  def completeEnrollment(id: RouterId, tokenHash: Sha256Hex)                =
     sql"UPDATE routers SET token_hash=$tokenHash, enrollment_token_hash=NULL, last_seen_at=NOW() WHERE id=$id".update.run
       .transact(xa)
       .unit
-  def touch(id: RouterId, etag: Option[ETag], agentVersion: Option[String])          =
+  def touch(id: RouterId, etag: Option[ETag], agentVersion: Option[String]) =
     DbMetrics.timed("router.touch")(
       sql"""UPDATE routers
           SET last_seen_at=NOW(),
@@ -3186,7 +3222,7 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
     )
   // #2736: agent_version only — deliberately NOT last_seen_at. See the trait's scaladoc: the
   // metrics push outlives a dead websocket, so it must not stamp liveness.
-  def recordAgentVersion(id: RouterId, agentVersion: String)                         =
+  def recordAgentVersion(id: RouterId, agentVersion: String)                =
     DbMetrics.timed("router.recordAgentVersion")(
       sql"UPDATE routers SET agent_version=$agentVersion WHERE id=$id".update.run
         .transact(xa)
@@ -3194,20 +3230,20 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
     )
   // #2619: last_etag only — deliberately NOT last_seen_at. See the trait's scaladoc: liveness must
   // stay router-driven, and a ws policy push is server-driven.
-  def touchEtag(id: RouterId, etag: ETag)                                            =
+  def touchEtag(id: RouterId, etag: ETag)                                   =
     DbMetrics.timed("router.touchEtag")(
       sql"UPDATE routers SET last_etag=$etag WHERE id=$id".update.run
         .transact(xa)
         .unit,
     )
-  def countSeenSince(cutoff: Instant)                                                =
+  def countSeenSince(cutoff: Instant)                                       =
     DbMetrics.timed("router.countSeenSince")(
       sql"SELECT count(*) FROM routers WHERE last_seen_at >= $cutoff"
         .query[Int]
         .unique
         .transact(xa),
     )
-  def setDailyLimitsApply(id: RouterId, household: HouseholdId, value: Boolean)      =
+  def setDailyLimitsApply(id: RouterId, household: HouseholdId, value: Boolean)       =
     (fr"UPDATE routers SET daily_limits_apply=$value WHERE id=$id AND" ++
       SqlFragments.householdEq(household)).update.run.transact(xa).map(_ > 0)
   def rename(id: RouterId, household: HouseholdId, name: String)                     =
@@ -3215,7 +3251,27 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
       (fr"UPDATE routers SET name=$name WHERE id=$id AND" ++
         SqlFragments.householdEq(household)).update.run.transact(xa).map(_ > 0),
     )
-  def delete(id: RouterId)                                                           =
+  def setAllowUnassignedDevices(id: RouterId, household: HouseholdId, value: Boolean) =
+    (fr"UPDATE routers SET allow_unassigned_devices=$value WHERE id=$id AND" ++
+      SqlFragments.householdEq(household)).update.run.transact(xa).map(_ > 0)
+  // #3064: both device subqueries are pinned to the router's household so they ride the
+  // `(household_id, mac)` unique index rather than scanning every household's devices.
+  def closeSettledUnassignedAllowances(household: HouseholdId)                        =
+    DbMetrics.timed("router.closeSettledUnassignedAllowances")(
+      (fr"""UPDATE routers r SET allow_unassigned_devices=FALSE
+             WHERE r.allow_unassigned_devices
+               AND EXISTS (SELECT 1 FROM devices d
+                           WHERE d.household_id=r.household_id AND d.last_router_id=r.id)
+               AND NOT EXISTS (SELECT 1 FROM devices d
+                               WHERE d.household_id=r.household_id AND d.last_router_id=r.id
+                                 AND d.profile_id IS NULL AND NOT d.shared)
+               AND""" ++ SqlFragments.householdEq(household, "r.household_id") ++
+        fr"RETURNING r.id")
+        .query[RouterId]
+        .to[List]
+        .transact(xa),
+    )
+  def delete(id: RouterId)                                                            =
     sql"DELETE FROM routers WHERE id=$id".update.run.transact(xa).unit
 }
 

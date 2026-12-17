@@ -40,6 +40,7 @@ const router = (over: Partial<RouterSummary> = {}): RouterSummary => ({
   lastSeenAt: null, lastEtag: null, createdAt: '2026-05-11T00:00:00Z',
   agentVersion: null,
   dailyLimitsApply: true,
+  allowUnassignedDevices: false,
   ...over,
 })
 

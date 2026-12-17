@@ -357,6 +357,24 @@ budgets are unchanged on it, and **minutes used on such a router still count
 toward the profile's daily total** (decided 2026-12). The wire shape is
 unchanged: the router never learns which variant it got or why.
 
+#### Per-router variant: devices with no profile allowed (#3064)
+
+A router can let devices with no profile online even when the household's
+unmanaged-device policy is `block` (`routers.allow_unassigned_devices`). The
+admin create route (`POST /api/admin/routers`) turns it **on** for every new
+router, so a second location can be set up without its devices being blocked as
+`Unmanaged`; existing routers default to off. It is toggled by
+`PATCH /api/admin/routers/{id}` and **turns itself off** once every device last
+seen on that router (`devices.last_router_id`, written by usage and event ingest)
+has a profile or is shared (`UnassignedDevicesAllowance.settle`, run after every
+device assignment change — never on a sighting, so a router whose first devices
+are already assigned keeps it until someone assigns one seen there). Each
+daily-limit variant above yields a second snapshot with the `Unmanaged` block
+lifted (`PolicyService.effectiveDeviceRules(…, allowUnassigned = true)`), giving
+four variants keyed by `RouterVariant`. Only the `Unmanaged` lane differs: a
+shared device nobody holds is still `CheckedOut`, and other routers in the
+household still block the same device.
+
 ### 0.3 The global policy layer (#1308)
 
 Fleet-wide policy is carried **once** in `snapshot.global`, not copied into

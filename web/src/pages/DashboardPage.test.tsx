@@ -275,7 +275,7 @@ beforeEach(() => {
   // #2252: default to a router that has already connected (lastSeenAt set) so the onboarding
   // banner stays hidden here; its state machine is covered in FirstRunHint.test.
   ;(api.routers.list as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
-    { id: 'r1', name: 'gw', enrolled: true, lastSeenAt: '2026-05-12T00:00:00Z', lastEtag: null, createdAt: '2026-05-11T00:00:00Z', agentVersion: null, dailyLimitsApply: true },
+    { id: 'r1', name: 'gw', enrolled: true, lastSeenAt: '2026-05-12T00:00:00Z', lastEtag: null, createdAt: '2026-05-11T00:00:00Z', agentVersion: null, dailyLimitsApply: true, allowUnassignedDevices: false },
   ])
 })
 

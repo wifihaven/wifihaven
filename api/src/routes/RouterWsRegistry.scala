@@ -1,7 +1,12 @@
 package wifihaven.api.routes
 
 import wifihaven.api.metrics.AppMetrics
-import wifihaven.api.policy.{HouseholdScoped, PolicySnapshotPublisher, PolicySnapshots}
+import wifihaven.api.policy.{
+  HouseholdScoped,
+  PolicySnapshotPublisher,
+  PolicySnapshots,
+  RouterVariant,
+}
 import wifihaven.shared.PolicySnapshot
 import wifihaven.shared.types.{ETag, HouseholdId, RouterId}
 import zio.*
@@ -46,21 +51,21 @@ trait RouterWsRegistry {
    * (#2619), retained so a delivery can be checked against the snapshot's household.
    */
   /**
-   * #3050: `dailyLimitsApply` is the router's own flag at connect time; it picks which
-   * [[PolicySnapshots]] variant this router is pushed. Kept current by [[setDailyLimitsApply]].
+   * #3050/#3064: `variant` is the router's own settings at connect time; it picks which
+   * [[PolicySnapshots]] variant this router is pushed. Kept current by [[setVariant]].
    */
   def register(
       id: RouterId,
       household: HouseholdId,
       channel: WebSocketChannel,
-      dailyLimitsApply: Boolean = true,
+      variant: RouterVariant = RouterVariant.Standard,
   ): UIO[Unit]
 
   /**
-   * #3050: record a change to a connected router's `dailyLimitsApply`, so later pushes pick the
-   * right variant. A no-op for a router that is not connected (it reads the flag on connect).
+   * #3050/#3064: record a change to a connected router's settings, so later pushes pick the right
+   * variant. A no-op for a router that is not connected (it reads its settings on connect).
    */
-  def setDailyLimitsApply(id: RouterId, dailyLimitsApply: Boolean): UIO[Unit]
+  def setVariant(id: RouterId, variant: RouterVariant): UIO[Unit]
 
   /**
    * #3050: push `scoped`'s variant for router `id` to each of its connected channels. Used when the
@@ -140,8 +145,8 @@ object RouterWsRegistry {
   private[routes] final case class Conn(
       household: HouseholdId,
       channels: Set[WebSocketChannel],
-      // #3050: which `PolicySnapshots` variant this router is pushed.
-      dailyLimitsApply: Boolean = true,
+      // #3050/#3064: which `PolicySnapshots` variant this router is pushed.
+      variant: RouterVariant = RouterVariant.Standard,
   )
 
   /**
@@ -187,12 +192,12 @@ final class RouterWsRegistryLive(
       id: RouterId,
       household: HouseholdId,
       channel: WebSocketChannel,
-      dailyLimitsApply: Boolean = true,
+      variant: RouterVariant = RouterVariant.Standard,
   ): UIO[Unit] =
     state
       .modify { m =>
         val superseded = m.get(id).map(_.channels).getOrElse(Set.empty) - channel
-        val next       = m.updated(id, Conn(household, Set(channel), dailyLimitsApply))
+        val next       = m.updated(id, Conn(household, Set(channel), variant))
         ((superseded, next), next)
       }
       .flatMap { case (superseded, next) =>
@@ -220,10 +225,8 @@ final class RouterWsRegistryLive(
       }
       .flatMap(publishActive)
 
-  def setDailyLimitsApply(id: RouterId, dailyLimitsApply: Boolean): UIO[Unit] =
-    state.update(m =>
-      m.get(id).fold(m)(c => m.updated(id, c.copy(dailyLimitsApply = dailyLimitsApply))),
-    )
+  def setVariant(id: RouterId, variant: RouterVariant): UIO[Unit] =
+    state.update(m => m.get(id).fold(m)(c => m.updated(id, c.copy(variant = variant))))
 
   def pushPolicyToRouter(id: RouterId, scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] =
     channelsFor(id).flatMap(chs => ZIO.foreachDiscard(chs)(ch => pushPolicyTo(id, ch, scoped)))
@@ -258,9 +261,9 @@ final class RouterWsRegistryLive(
       val recipients = m.toList.flatMap { case (id, conn) =>
         scoped
           .forHousehold(conn.household)
-          .map(snaps => (id, conn.channels, snaps.forRouter(conn.dailyLimitsApply)))
+          .map(snaps => (id, conn.channels, snaps.forVariant(conn.variant)))
       }
-      // Serialise once per distinct variant for the whole household (at most two), as the
+      // Serialise once per distinct variant for the whole household (at most four), as the
       // pre-#2630 broadcast did once — and not at all when this household has no connected router,
       // which with many tenants is now the common case for any given push.
       val frames     = recipients
@@ -291,7 +294,7 @@ final class RouterWsRegistryLive(
           )
       case Some(conn) =>
         val hh = conn.household
-        scoped.forHousehold(hh).map(_.forRouter(conn.dailyLimitsApply)) match {
+        scoped.forHousehold(hh).map(_.forVariant(conn.variant)) match {
           case None       =>
             // A caller bug on this path, not a steady state: RouterWsRoutes reads
             // `policy.snapshot(router.householdId)`. Loud, and nothing is sent.

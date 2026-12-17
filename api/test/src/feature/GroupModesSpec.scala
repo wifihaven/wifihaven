@@ -242,7 +242,7 @@ object GroupModesSpec
       snap <- svc.snapshot
       ds   <- ZIO.foreach(hosts)(h =>
         svc
-          .decideDetailed(hh, mac.value, h, dailyLimitsApply = true)
+          .decideDetailed(hh, mac.value, h, RouterVariant.Standard)
           .map(d => h -> (snapReachable(snap, p, h, blocklisted), d)),
       )
     } yield ds.map { case (h, (s, d)) =>

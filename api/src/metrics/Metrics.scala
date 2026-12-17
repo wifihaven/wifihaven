@@ -1529,6 +1529,15 @@ object AppMetrics {
   def recordSharedDeviceCheckinRejected(reason: String): UIO[Unit] =
     MetricGuard.counter("shared_device_checkin_rejected_total", Map("reason" -> reason))
 
+  // ── New-router unassigned-device allowance (#3064) ───────────────────────────────────────────
+  // One sample per router whose allowance `UnassignedDevicesAllowance.settle` turns off
+  // (`outcome = closed`), and per failed check (`outcome = error`). Bounded enum, no router label.
+  def recordUnassignedAllowanceClosed: UIO[Unit] =
+    MetricGuard.counter("router_unassigned_allowance_total", Map("outcome" -> "closed"))
+
+  def recordUnassignedAllowanceSettleFailed: UIO[Unit] =
+    MetricGuard.counter("router_unassigned_allowance_total", Map("outcome" -> "error"))
+
   // ── Shared-device auto-checkout (#2849) ──────────────────────────────────────────────────────
   // One run of `SharedDeviceCheckoutJob` per household per reevaluate. A run is a couple of
   // household-bounded reads plus, when a check-in is open, the day-state read the snapshot build
