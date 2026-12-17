@@ -1,0 +1,51 @@
+#!/bin/sh
+# Car Wi-Fi is on only while a phone gives the router internet (USB or
+# hotspot). It's off while the router is on the home Wi-Fi, and off while it
+# has no uplink at all, so phones that know the network name stay on cellular.
+# Run from cron every minute with the home network's name as its argument:
+#   * * * * * /usr/sbin/car-wifi-switch 'YourNetwork'
+# Install with install-car-wifi-switch.sh; see docs/install-beryl-ax.md §4.2.
+# Switching on takes one reading; switching off
+# takes two (home) or three (no uplink), because toggling the car Wi-Fi briefly
+# drops a hotspot uplink too.
+HOME_SSID="${1:?usage: car-wifi-switch <home-ssid>}"
+APS="default_radio0 default_radio1"
+STATE="${CAR_WIFI_SWITCH_STATE:-/tmp/car-wifi-switch.state}"
+
+up() { ifstatus "$1" 2>/dev/null | grep -q '"up": true'; }
+
+# Only a phone counts as an uplink: USB tethering, or a Wi-Fi uplink that
+# reports a network name other than home's. A WAN cable doesn't, so the car
+# Wi-Fi stays off when the router is cabled into the home network, and an empty
+# or failed read never turns it on.
+sta=""
+up trm_wwan && sta=$(iwinfo phy0-sta0 info 2>/dev/null | sed -n 's/.*ESSID: "\(.*\)".*/\1/p')
+if [ "$sta" = "$HOME_SSID" ]; then
+  reading=home
+elif up iphonewan || up usbwan || { [ -n "$sta" ] && [ "$sta" != "unknown" ]; }; then
+  reading=phone
+else
+  reading=none
+fi
+
+first=0; [ -f "$STATE" ] || first=1
+read -r last count 2>/dev/null < "$STATE"
+[ "$last" = "$reading" ] && count=$((count + 1)) || count=1
+echo "$reading $count" > "$STATE"
+case "$reading" in
+  phone) want=0; need=1 ;;
+  home)  want=1; need=2 ;;
+  none)  want=1; need=3; [ "$first" = 1 ] && need=1 ;;
+esac
+[ "$count" -ge "$need" ] || exit 0
+
+changed=0
+for ap in $APS; do
+  if [ "$(uci -q get wireless."$ap".disabled)" != "$want" ]; then
+    uci set wireless."$ap".disabled="$want"; changed=1
+  fi
+done
+[ "$changed" = 1 ] || exit 0
+uci commit wireless
+logger -t car-wifi-switch "uplink $reading: car Wi-Fi $([ "$want" = 1 ] && echo off || echo on)"
+wifi reload

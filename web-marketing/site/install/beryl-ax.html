@@ -58,7 +58,7 @@
           <tr><th>OpenWrt target</th><td><code>mediatek/filogic</code> · profile <code>glinet_gl-mt3000</code></td></tr>
           <tr><th>Wireless</th><td>Dual-band Wi-Fi 6 (AX3000)</td></tr>
           <tr><th>Ports</th><td>1× 2.5G WAN, 1× gigabit LAN, USB 3.0</td></tr>
-          <tr><th>Power</th><td>USB-C, 5 V / 3 A (no power switch; the LED can stay off once booted)</td></tr>
+          <tr><th>Power</th><td>USB-C, 5 V / 3 A (no power switch; the LED can stay off once booted). In a car, use a USB port that’s only live while the car is running.</td></tr>
           <tr><th>OpenWrt IP (after flash)</th><td><code>192.168.1.1</code></td></tr>
         </table>
 
@@ -151,7 +151,8 @@
         <div class="callout">
           <strong>Your home router may block it.</strong> If your household blocks unmanaged
           devices, the travel router is a new device to your home router while it’s plugged in
-          there. Assign it to an unrestricted profile in the app.
+          there. Assign it to an unrestricted profile in the app. If it also joins your home Wi-Fi,
+          that connection shows up as a second new device; assign it the same way.
         </div>
 
         <h2>5. Install the wifihaven agent</h2>
@@ -173,6 +174,31 @@
             >full install doc</a
           >.
         </div>
+
+        <h2>6. Daily limits and sharing your home Wi-Fi name</h2>
+        <p>
+          On the <strong>Routers</strong> page, turn off <strong>Daily time limits apply on this
+          router</strong> for the car router. Devices in the car are then never blocked for running
+          out of daily minutes, but pause, schedules, app rules and blocklists still apply, and car
+          time still counts toward each profile’s daily total.
+        </p>
+        <p>
+          If you give the car router your home Wi-Fi name, every phone that knows that name joins it
+          whenever it’s on. With no phone giving the car internet, adults’ phones end up on a
+          network with no internet, and at home a device over its daily limit could join the car
+          router instead of your home router. Power the router from a USB port that’s only live
+          while the car is running. Then add your home Wi-Fi as an uplink and install a small
+          script that keeps the car router’s own Wi-Fi on only while a phone is giving it internet.
+          We tested the script at home on a Beryl AX: the router booted with its own Wi-Fi off and joined the
+          home Wi-Fi. We haven’t yet tested turning the car Wi-Fi on in a car with a phone. The script
+          and steps are in the
+          <a
+            href="https://github.com/wifihaven/wifihaven/blob/main/docs/install-beryl-ax.md#42-using-the-home-networks-name"
+            target="_blank"
+            rel="noopener"
+            >full install doc</a
+          >.
+        </p>
 
         <h2>Recovery if a flash goes wrong</h2>
         <p>A failed flash is recoverable:</p>
