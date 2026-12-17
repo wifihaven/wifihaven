@@ -317,9 +317,9 @@ Two things handle this:
    Travelmate uplink (Services → Travelmate → Wireless Stations, on `radio0`)
    and move it to the top of the list, so at home it's chosen over a phone's
    hotspot. Then install a small cron job that keeps the car router's own Wi-Fi
-   on only while a phone is its uplink, over USB or hotspot. It's off while the
-   router is on the home Wi-Fi and while it has no uplink at all, and a boot
-   script turns it off at every power-on, so the car router never broadcasts at
+   on only while a phone is its uplink, over USB or a hotspot. The car Wi-Fi is
+   off while the router is on the home Wi-Fi and while it has no uplink at all. A boot script
+   also turns it off at every power-on, so the car router doesn't broadcast at
    home while it starts up:
 
    ```sh
@@ -332,8 +332,9 @@ Two things handle this:
    [`car-wifi-switch`](../openwrt/travel-router/car-wifi-switch) in
    `/usr/sbin`, adds a cron entry that runs it every minute, enables the
    [boot script](../openwrt/travel-router/car-wifi-switch.init), and adds all
-   three to `/etc/sysupgrade.conf` so they survive a firmware upgrade. It's safe
-   to re-run, for example after changing the home network's name.
+   three to `/etc/sysupgrade.conf` so they survive a firmware upgrade. It also
+   pins the home uplink's MAC address (next paragraph). It's safe to re-run, for
+   example after changing the home network's name.
 
    The car's Wi-Fi comes on within about a minute of a phone connecting. It
    goes off about two minutes after the router joins the home Wi-Fi, or three
@@ -343,9 +344,19 @@ Two things handle this:
 The car router's Wi-Fi uplink has its own MAC address, so your home router sees
 it as a new device the first time it connects. Under a `block` household policy
 it's blocked until you assign it to the same unrestricted profile as the car
-router's WAN port (find the uplink's address with `cat /sys/class/net/phy0-sta0/address`).
+router's WAN port. Left alone, the uplink's MAC changes when the car Wi-Fi switches on
+or off: the uplink takes the radio's base address when it's the only network on
+the radio and a derived one otherwise, and your home router then blocks it as a
+new device. The installer pins it to the derived address and prints it, so
+assign that one. `uci show wireless | grep macaddr` shows it again later.
 
-VERIFIED_PLACEHOLDER
+This was verified on the GL-MT3000 at home with the installer from this repo.
+The router booted with its own Wi-Fi off, joined the home Wi-Fi with the pinned
+MAC, and reached HTTPS sites through the home router. The cron job kept the
+router's Wi-Fi off. The phone and no-uplink cases were checked on the router by running
+the script's decision logic with simulated readings, without switching the
+Wi-Fi; the switching itself was tested at home with an earlier version of the
+script. Turning on in the car with a phone hasn't been tested yet.
 
 ## 5. Known issues on OpenWrt 25.12.6
 
@@ -370,7 +381,8 @@ apk add -u uhttpd uhttpd-mod-ubus uhttpd-mod-lua
 | The travel router has no internet while connected to your home network (cable or Wi-Fi). | Your home router's WifiHaven agent is blocking it as an unmanaged device. Assign it to an unrestricted profile in the app. Its WAN port and its Wi-Fi uplink are separate devices with different MACs (§4.2). |
 | Your laptop loses internet while it's plugged into the travel router during setup. | The laptop is sending all its traffic through the travel router, which has no internet yet. Unplug the laptop once you can reach the router another way (for example over its WAN address from the home network), or finish §2.3 first. |
 | LuCI shows the WifiHaven block page, or the browser says "connection refused". | The laptop is unassigned on this router, so it's blocked and its web traffic is redirected ([#3052](https://github.com/wifihaven/wifihaven/issues/3052)). "Refused" means the block page itself is down too (§5.1). Assign the laptop to a profile, or use `ssh -L 8080:127.0.0.1:80 root@192.168.20.1` and open `http://localhost:8080`. |
-| Phones join the car Wi-Fi but get no internet. | No phone is giving the car router internet, and the car Wi-Fi is still on. Install the cron job in §4.2, which turns the car Wi-Fi off while there's no uplink. |
+| The car router loses internet at home after its Wi-Fi switches on or off. | The home uplink's MAC changed and your home router is blocking the new one. Re-run the installer in §4.2, which pins it, and assign the printed MAC at home. |
+| Phones join the car Wi-Fi but get no internet. | No phone is giving the car router internet, and the car Wi-Fi is still on. Run the installer in §4.2, which turns the car Wi-Fi off while there's no uplink. |
 | SSH logs in without asking for the root password. | Your SSH key is in `/etc/dropbear/authorized_keys`, so key login wins. The password is still required for LuCI and for machines without the key. |
 | Travelmate says `not connected` and never connects to the hotspot. | `trm_radio` limits Travelmate to one radio and the uplink is saved on the other. Remove it with `uci delete travelmate.global.trm_radio; uci commit travelmate; /etc/init.d/travelmate restart`. |
 | The iPhone hotspot doesn't appear in the 2.4 GHz scan. | Turn on **Maximize Compatibility** under Personal Hotspot and keep the Personal Hotspot screen open while scanning. |
