@@ -441,38 +441,43 @@ private[routes] object RouterVariantPush {
 
 /**
  * #3064: a newly enrolled router lets devices with no profile online until every device seen on it
- * has one. After any change to device assignments, turn the allowance off on each router in the
- * household where that is now true, and push those routers their new variant.
+ * has one. When a device's assignment changes (profile set or cleared, sharing turned on or off),
+ * check the router that device was last seen on, turn its allowance off if every device seen there
+ * is now assigned or shared, and push it its new variant.
  *
- * Runs only on an assignment change, never on a sighting: a router whose first devices happen to be
- * already assigned keeps the allowance until someone assigns a device seen on it.
+ * Runs only on an assignment change to a device seen on that router — never on a sighting, a rename
+ * or a change to a device seen elsewhere — so a router keeps the allowance until someone assigns a
+ * device seen there.
  */
 object UnassignedDevicesAllowance {
   def settle(
       routerRepo: RouterRepo,
+      deviceRepo: DeviceRepo,
       policy: PolicyService,
       wsRegistry: RouterWsRegistry,
-  )(household: HouseholdId): UIO[Unit] =
-    routerRepo
-      .closeSettledUnassignedAllowances(household)
-      .flatMap(closed =>
-        ZIO.foreachDiscard(closed) { id =>
-          AppMetrics.recordUnassignedAllowanceClosed *>
-            ZIO.logInfo(
-              s"router settings: every device on router=$id has a profile; " +
-                "no longer allowing unassigned devices",
-            ) *>
-            routerRepo
-              .findById(id)
-              .flatMap(r =>
-                ZIO.foreachDiscard(r)(r =>
-                  RouterVariantPush.push(policy, wsRegistry, household, id, RouterVariant.of(r)),
+  )(household: HouseholdId, mac: MacAddress): UIO[Unit] =
+    deviceRepo
+      .lastRouterOf(mac, household)
+      .flatMap(ZIO.foreachDiscard(_) { id =>
+        routerRepo.closeSettledUnassignedAllowance(id, household).flatMap { closed =>
+          ZIO.when(closed)(
+            AppMetrics.recordUnassignedAllowance("closed") *>
+              ZIO.logInfo(
+                s"router settings: every device on router=$id has a profile; " +
+                  "no longer allowing unassigned devices",
+              ) *>
+              routerRepo
+                .findById(id)
+                .flatMap(r =>
+                  ZIO.foreachDiscard(r)(r =>
+                    RouterVariantPush.push(policy, wsRegistry, household, id, RouterVariant.of(r)),
+                  ),
                 ),
-              )
-        },
-      )
+          ) *> ZIO.unless(closed)(AppMetrics.recordUnassignedAllowance("kept"))
+        }
+      })
       .catchAllCause(c =>
-        AppMetrics.recordUnassignedAllowanceSettleFailed *>
+        AppMetrics.recordUnassignedAllowance("error") *>
           ZIO.logErrorCause(s"unassigned-device allowance check failed household=$household", c),
       )
 }

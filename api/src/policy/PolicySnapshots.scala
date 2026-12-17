@@ -53,9 +53,4 @@ object PolicySnapshots {
   /** A household whose variants coincide (e.g. the permissive snapshot). */
   def same(snap: PolicySnapshot): PolicySnapshots = PolicySnapshots(snap, snap, snap, snap)
 
-  /**
-   * #3050: just the two daily-limit variants, for households (and tests) with no unmanaged lane.
-   */
-  def apply(standard: PolicySnapshot, withoutDailyLimits: PolicySnapshot): PolicySnapshots =
-    PolicySnapshots(standard, withoutDailyLimits, standard, withoutDailyLimits)
 }

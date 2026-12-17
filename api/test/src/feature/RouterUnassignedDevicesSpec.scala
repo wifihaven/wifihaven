@@ -150,21 +150,49 @@ object RouterUnassignedDevicesSpec
   private def allowance(id: RouterId): ZIO[RouterRepo, Throwable, Boolean] =
     ZIO.serviceWithZIO[RouterRepo](_.findById(id).someOrFailException.map(_.allowUnassignedDevices))
 
-  private def assign(mac: MacAddress, pid: ProfileId): ZIO[DeviceRepo, Throwable, Unit] =
+  /**
+   * `PATCH /api/devices/{mac}` as the admin, through `DeviceRoutes` wired as production wires it:
+   * `assignmentChanged` is `UnassignedDevicesAllowance.settle`.
+   */
+  private def patchDevice(mac: MacAddress, body: String) =
+    for {
+      auth  <- makeAuth
+      login <- auth.login("admin", "changeme")
+      dr    <- ZIO.service[DeviceRepo]
+      upr   <- ZIO.service[UserProfileRepo]
+      pr    <- ZIO.service[ProfileRepo]
+      rr    <- ZIO.service[RouterRepo]
+      ps    <- makePolicyService
+      reg   <- RouterWsRegistry.make((_, _) => ZIO.unit)
+      routes = DeviceRoutes.routes(
+        auth,
+        dr,
+        upr,
+        pr,
+        ps.invalidate,
+        UnassignedDevicesAllowance.settle(rr, dr, ps, reg),
+      )
+      resp <- routes.runZIO(
+        Request
+          .patch(URL.decode(s"/api/devices/${mac.value}").toOption.get, Body.fromString(body))
+          .addHeader(Header.Authorization.Bearer(login.token.value)),
+      )
+      _    <- ZIO.when(resp.status != Status.Ok)(
+        ZIO.fail(new RuntimeException(s"PATCH device ${resp.status}")),
+      )
+    } yield ()
+
+  private def assign(mac: MacAddress, pid: ProfileId) =
+    patchDevice(mac, s"""{"profileId":${pid.value}}""")
+
+  /** Assign directly in the repo, bypassing the route and its settle hook. */
+  private def assignQuietly(mac: MacAddress, pid: ProfileId) =
     ZIO.serviceWithZIO[DeviceRepo] { dr =>
       dr.findByMacInHousehold(mac, HouseholdId.Default)
         .someOrFailException
         .flatMap(d => dr.patch(HouseholdId.Default, d.id, d.name, None, Some(Some(pid)), None))
         .unit
     }
-
-  private def settle =
-    for {
-      rr  <- ZIO.service[RouterRepo]
-      ps  <- makePolicyService
-      reg <- RouterWsRegistry.make((_, _) => ZIO.unit)
-      _   <- UnassignedDevicesAllowance.settle(rr, ps, reg)(HouseholdId.Default)
-    } yield ()
 
   def spec = suite("RouterUnassignedDevicesSpec (#3064)")(
     test("an unassigned device is allowed on the new router and blocked on the home router") {
@@ -250,10 +278,8 @@ object RouterUnassignedDevicesSpec
         pr          <- ZIO.service[ProfileRepo]
         kid         <- TestLayers.seedKidsProfile(pr)
         _           <- assign(laptop, kid)
-        _           <- settle
         stillOn     <- allowance(ski)
         _           <- assign(tv, kid)
-        _           <- settle
         off         <- allowance(ski)
         routes      <- agentRoutes
         _           <- ZIO.serviceWithZIO[DeviceRepo](
@@ -276,28 +302,100 @@ object RouterUnassignedDevicesSpec
         reasonOf(skiSnap, MacAddress.unsafe("aa:bb:cc:30:64:09")).contains(MacBlockReason.Unmanaged),
       )
     },
-    test("a router with no devices seen on it keeps its allowance") {
+    test("assigning a device seen on another router, or renaming one, leaves the allowance on") {
+      for {
+        _    <- cleanDb
+        _    <- blockUnmanaged
+        dr   <- ZIO.service[DeviceRepo]
+        home <- seedRouter("home-gw", "rt_home", allowUnassigned = false)
+        ski  <- seedRouter("ski-gw", "rt_ski", allowUnassigned = true)
+        pr   <- ZIO.service[ProfileRepo]
+        kid  <- TestLayers.seedKidsProfile(pr)
+        // an already-assigned laptop is the only device the ski router has seen so far
+        _    <- dr.upsertUnknown(laptop, "laptop", None, now, HouseholdId.Default, Some(ski))
+        _    <- assignQuietly(laptop, kid)
+        _    <- dr.upsertUnknown(homeOnly, "phone", None, now, HouseholdId.Default, Some(home))
+        _    <- assign(homeOnly, kid)
+        afterOther <- allowance(ski)
+        _          <- patchDevice(laptop, """{"name":"dad-laptop"}""")
+        afterName  <- allowance(ski)
+      } yield assertTrue(afterOther, afterName)
+    },
+    test("a router with no devices seen on it is never closed") {
       for {
         _   <- cleanDb
         _   <- blockUnmanaged
+        rr  <- ZIO.service[RouterRepo]
         ski <- seedRouter("ski-gw", "rt_ski", allowUnassigned = true)
-        _   <- settle
+        c   <- rr.closeSettledUnassignedAllowance(ski, HouseholdId.Default)
         on  <- allowance(ski)
-      } yield assertTrue(on)
+      } yield assertTrue(!c, on)
     },
-    test("the settle check is scoped to the household") {
+    test("closeSettledUnassignedAllowance is scoped to the household") {
       for {
         _        <- cleanDb
         (_, ski) <- seedHouse
         pr       <- ZIO.service[ProfileRepo]
         kid      <- TestLayers.seedKidsProfile(pr)
-        _        <- assign(laptop, kid)
-        _        <- assign(tv, kid)
+        _        <- assignQuietly(laptop, kid)
+        _        <- assignQuietly(tv, kid)
         rr       <- ZIO.service[RouterRepo]
-        otherHh  <- rr.closeSettledUnassignedAllowances(HouseholdId(999L))
+        otherHh  <- rr.closeSettledUnassignedAllowance(ski, HouseholdId(999L))
         on       <- allowance(ski)
-        ownHh    <- rr.closeSettledUnassignedAllowances(HouseholdId.Default)
-      } yield assertTrue(otherHh.isEmpty, on, ownHh == List(ski))
+        ownHh    <- rr.closeSettledUnassignedAllowance(ski, HouseholdId.Default)
+        off      <- allowance(ski)
+      } yield assertTrue(!otherHh, on, ownHh, !off)
+    },
+    test("router event ingest records which router saw a device") {
+      for {
+        _           <- cleanDb
+        (home, ski) <- seedHouse
+        rRepo       <- ZIO.service[RouterRepo]
+        tRepo       <- ZIO.service[TrafficReportRepo]
+        tu          <- ZIO.service[TimeUsageRepo]
+        dRepo       <- ZIO.service[DeviceRepo]
+        cRepo       <- ZIO.service[ConnectionEventRepo]
+        aRepo       <- ZIO.service[AlertRepo]
+        hsr         <- ZIO.service[HouseholdSettingsRepo]
+        routes = RouterIngestRoutes.routes(
+          new RouterAuthLive(rRepo),
+          rRepo,
+          tRepo,
+          tu,
+          dRepo,
+          cRepo,
+          aRepo,
+          hsr,
+        )
+        fresh  = MacAddress.unsafe("aa:bb:cc:30:64:0a")
+        send   = (rid: RouterId, token: String, mac: MacAddress) =>
+          routes.runZIO(
+            Request
+              .post(
+                URL.decode("/api/router/events").toOption.get,
+                Body.fromString(
+                  RouterEventsRequest(
+                    rid,
+                    List(
+                      RouterEvent("first_seen_mac", mac = Some(mac), ts = "2025-01-06T14:00:00Z"),
+                    ),
+                  ).toJson,
+                ),
+              )
+              .addHeader(Header.ContentType(MediaType.application.json))
+              .addHeader(Header.Authorization.Bearer(token)),
+          )
+        r1      <- send(ski, "rt_ski", fresh)
+        created <- dRepo.lastRouterOf(fresh, HouseholdId.Default)
+        // the laptop, first seen on the ski router, shows up at home
+        r2      <- send(home, "rt_home", laptop)
+        moved   <- dRepo.lastRouterOf(laptop, HouseholdId.Default)
+      } yield assertTrue(
+        r1.status == Status.Ok,
+        r2.status == Status.Ok,
+        created.contains(ski),
+        moved.contains(home),
+      )
     },
     test("POST /api/admin/routers creates a router that allows unassigned devices") {
       for {

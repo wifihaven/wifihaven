@@ -451,7 +451,7 @@ object RouterWsSpec
         carId  = RouterId(UUID.randomUUID())
         std    = emptySnapshot.copy(etag = ETag.unsafe("etag-3050-standard"))
         lifted = emptySnapshot.copy(etag = ETag.unsafe("etag-3050-no-daily"))
-        both   = HouseholdScoped(HouseholdId.Default, PolicySnapshots(std, lifted))
+        both   = HouseholdScoped(HouseholdId.Default, PolicySnapshots(std, lifted, std, lifted))
         _        <- reg.register(homeId, HouseholdId.Default, homeCh)
         _        <- reg.register(
           carId,

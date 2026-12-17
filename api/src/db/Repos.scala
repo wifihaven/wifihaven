@@ -751,6 +751,9 @@ trait DeviceRepo {
    */
   def findByMacInHousehold(mac: MacAddress, household: HouseholdId): Task[Option[Device]]
 
+  /** #3064: the router device `mac` was last seen on (`devices.last_router_id`), if any. */
+  def lastRouterOf(mac: MacAddress, household: HouseholdId): Task[Option[RouterId]]
+
   /**
    * #2926 / #2927: discovery facts for `mac` in `household` — when the row was created (first-seen
    * discovery or enrolment) and the hostname the device last advertised over DHCP. None when there
@@ -1321,11 +1324,11 @@ trait RouterRepo {
   def setAllowUnassignedDevices(id: RouterId, household: HouseholdId, value: Boolean): Task[Boolean]
 
   /**
-   * #3064: turn `allow_unassigned_devices` off on every router in `household` that has it on, has
+   * #3064: turn `allow_unassigned_devices` off on router `id` in `household` if it has it on, has
    * at least one device last seen on it, and has no device last seen on it that is still unassigned
-   * (no profile and not shared). Returns the routers it turned off.
+   * (no profile and not shared). Returns whether it turned it off.
    */
-  def closeSettledUnassignedAllowances(household: HouseholdId): Task[List[RouterId]]
+  def closeSettledUnassignedAllowance(id: RouterId, household: HouseholdId): Task[Boolean]
 
   def delete(id: RouterId): Task[Unit]
 }
@@ -2430,6 +2433,12 @@ class DeviceRepoLive(xa: Transactor[Task], clock: wifihaven.shared.Clock) extend
   // #2108: same projection as findByMac, AND-scoped to one household. The user-facing device routes
   // resolve through this so an hh-A admin gets a clean 404 for an hh-B MAC. Index-backed by V65's
   // uq_devices_household_mac leading column.
+  def lastRouterOf(mac: MacAddress, household: HouseholdId)                         =
+    sql"""SELECT last_router_id FROM devices WHERE household_id=$household AND mac=$mac"""
+      .query[Option[RouterId]]
+      .option
+      .map(_.flatten)
+      .transact(xa)
   def findByMacInHousehold(mac: MacAddress, household: HouseholdId)                 =
     DbMetrics.timed("device.findByMacInHousehold")(
       (fr"SELECT d.id,d.mac,d.name,d.profile_id,p.name,d.last_seen_ip,d.last_seen_at::TEXT,d.shared FROM devices d LEFT JOIN profiles p ON p.id=d.profile_id WHERE d.mac=$mac AND" ++
@@ -3254,22 +3263,20 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
   def setAllowUnassignedDevices(id: RouterId, household: HouseholdId, value: Boolean) =
     (fr"UPDATE routers SET allow_unassigned_devices=$value WHERE id=$id AND" ++
       SqlFragments.householdEq(household)).update.run.transact(xa).map(_ > 0)
-  // #3064: both device subqueries are pinned to the router's household so they ride the
-  // `(household_id, mac)` unique index rather than scanning every household's devices.
-  def closeSettledUnassignedAllowances(household: HouseholdId)                        =
-    DbMetrics.timed("router.closeSettledUnassignedAllowances")(
+  // #3064: one router by primary key; the device subqueries filter on `last_router_id` (indexed
+  // by V98) and are pinned to the router's household.
+  def closeSettledUnassignedAllowance(id: RouterId, household: HouseholdId)           =
+    DbMetrics.timed("router.closeSettledUnassignedAllowance")(
       (fr"""UPDATE routers r SET allow_unassigned_devices=FALSE
-             WHERE r.allow_unassigned_devices
+             WHERE r.id=$id AND r.allow_unassigned_devices
                AND EXISTS (SELECT 1 FROM devices d
                            WHERE d.household_id=r.household_id AND d.last_router_id=r.id)
                AND NOT EXISTS (SELECT 1 FROM devices d
                                WHERE d.household_id=r.household_id AND d.last_router_id=r.id
                                  AND d.profile_id IS NULL AND NOT d.shared)
-               AND""" ++ SqlFragments.householdEq(household, "r.household_id") ++
-        fr"RETURNING r.id")
-        .query[RouterId]
-        .to[List]
-        .transact(xa),
+               AND""" ++ SqlFragments.householdEq(household, "r.household_id")).update.run
+        .transact(xa)
+        .map(_ > 0),
     )
   def delete(id: RouterId)                                                            =
     sql"DELETE FROM routers WHERE id=$id".update.run.transact(xa).unit

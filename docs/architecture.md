@@ -366,9 +366,12 @@ router, so a second location can be set up without its devices being blocked as
 `Unmanaged`; existing routers default to off. It is toggled by
 `PATCH /api/admin/routers/{id}` and **turns itself off** once every device last
 seen on that router (`devices.last_router_id`, written by usage and event ingest)
-has a profile or is shared (`UnassignedDevicesAllowance.settle`, run after every
-device assignment change — never on a sighting, so a router whose first devices
-are already assigned keeps it until someone assigns one seen there). Each
+has a profile or is shared (`UnassignedDevicesAllowance.settle`, run when a
+device's profile or sharing changes through `PUT`/`PATCH /api/devices`, and
+checking only the router that device was last seen on). It never runs on a
+sighting, a rename, or a change to a device seen on another router, so a router
+whose first devices are already assigned keeps the allowance until someone
+assigns a device seen there. Each
 daily-limit variant above yields a second snapshot with the `Unmanaged` block
 lifted (`PolicyService.effectiveDeviceRules(…, allowUnassigned = true)`), giving
 four variants keyed by `RouterVariant`. Only the `Unmanaged` lane differs: a
