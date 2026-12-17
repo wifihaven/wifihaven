@@ -1,6 +1,5 @@
 package wifihaven.api.policy
 
-import wifihaven.shared.PolicySnapshot
 import wifihaven.shared.types.HouseholdId
 import zio.*
 
@@ -29,7 +28,7 @@ import zio.*
 trait PolicySnapshotPublisher {
 
   /** Push a changed snapshot to whichever recipients this sink has for its household. */
-  def publish(scoped: HouseholdScoped[PolicySnapshot]): UIO[Unit]
+  def publish(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit]
 
   /**
    * #2630: the households this sink currently has a recipient for — for the router registry, the
@@ -49,8 +48,8 @@ trait PolicySnapshotPublisher {
 
 object PolicySnapshotPublisher {
   val noop: PolicySnapshotPublisher = new PolicySnapshotPublisher {
-    def publish(scoped: HouseholdScoped[PolicySnapshot]): UIO[Unit] = ZIO.unit
-    def targetHouseholds: UIO[Set[HouseholdId]]                     = ZIO.succeed(Set.empty)
+    def publish(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] = ZIO.unit
+    def targetHouseholds: UIO[Set[HouseholdId]]                      = ZIO.succeed(Set.empty)
   }
 
   /**
@@ -72,7 +71,7 @@ object PolicySnapshotPublisher {
    */
   def broadcast(sinks: List[PolicySnapshotPublisher]): PolicySnapshotPublisher =
     new PolicySnapshotPublisher {
-      def publish(scoped: HouseholdScoped[PolicySnapshot]): UIO[Unit] =
+      def publish(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] =
         ZIO.foreachDiscard(sinks)(_.publish(scoped))
 
       // #2630: the union — reevaluate must rebuild a household if ANY sink has a recipient for it.

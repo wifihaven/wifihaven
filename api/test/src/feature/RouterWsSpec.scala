@@ -4,7 +4,7 @@ import wifihaven.api.{ErrorBoundary, Readiness}
 import wifihaven.api.db.*
 import wifihaven.api.metrics.{HttpMetrics, RouterMetricsService}
 import wifihaven.api.observability.LoggingMiddleware
-import wifihaven.api.policy.{HouseholdScoped, PolicyServiceLive}
+import wifihaven.api.policy.{HouseholdScoped, PolicyServiceLive, PolicySnapshots}
 import wifihaven.api.routes.*
 import wifihaven.shared.*
 import wifihaven.shared.types.*
@@ -407,7 +407,11 @@ object RouterWsSpec
         ch        <- sendOnlyChannel
         okPre     <- etagStampTotal("ok")
         _         <- reg.register(rid, HouseholdId.Default, ch)
-        _         <- reg.pushPolicyTo(rid, ch, HouseholdScoped(HouseholdId.Default, snap))
+        _         <- reg.pushPolicyTo(
+          rid,
+          ch,
+          HouseholdScoped(HouseholdId.Default, PolicySnapshots.same(snap)),
+        )
         afterPush <- rRepo.findById(rid)
         // The push-on-change fan-out (publishPolicy) must stamp too — it is the path that carries
         // the fleet once the poll is dormant, and it is a DIFFERENT call into sendPolicyFrame. It
@@ -416,7 +420,7 @@ object RouterWsSpec
         // this path stamped nothing. (Resetting the column first does not work either — the repo's
         // `last_etag = COALESCE($etag, last_etag)` makes `touch(id, None, None)` a no-op on it.)
         fanSnap = snap.copy(etag = ETag.unsafe("etag-2619-fanout"))
-        _        <- reg.publishPolicy(HouseholdScoped(HouseholdId.Default, fanSnap))
+        _ <- reg.publishPolicy(HouseholdScoped(HouseholdId.Default, PolicySnapshots.same(fanSnap)))
         afterFan <- rRepo.findById(rid)
         okPost   <- etagStampTotal("ok")
         // ...and last_seen_at must NOT have moved. That column means "we heard from this router" —
@@ -434,6 +438,32 @@ object RouterWsSpec
         assertTrue(afterFan.flatMap(_.lastEtag).contains(fanSnap.etag))
       // No Server/Client layers here, unlike the socket-driving tests around it: this exercises the
       // registry's push entrypoints directly, so it needs neither.
+    },
+    test("#3050: each connected router is pushed its own daily-limits variant") {
+      // A car router (daily limits off) and a home router share a household. One push carries both
+      // variants; each router must receive only the one for its own flag — and after the car
+      // router's flag is flipped, a direct re-push must deliver it the other variant.
+      for {
+        reg            <- RouterWsRegistry.make((_, _) => ZIO.unit)
+        (homeCh, home) <- recordingChannel
+        (carCh, car)   <- recordingChannel
+        homeId = RouterId(UUID.randomUUID())
+        carId  = RouterId(UUID.randomUUID())
+        std    = emptySnapshot.copy(etag = ETag.unsafe("etag-3050-standard"))
+        lifted = emptySnapshot.copy(etag = ETag.unsafe("etag-3050-no-daily"))
+        both   = HouseholdScoped(HouseholdId.Default, PolicySnapshots(std, lifted))
+        _        <- reg.register(homeId, HouseholdId.Default, homeCh)
+        _        <- reg.register(carId, HouseholdId.Default, carCh, dailyLimitsApply = false)
+        _        <- reg.publishPolicy(both)
+        homeSent <- home.get
+        carSent  <- car.get
+        _        <- reg.setDailyLimitsApply(carId, true)
+        _        <- reg.pushPolicyToRouter(carId, both)
+        carAfter <- car.get
+      } yield assertTrue(homeSent.size == 1, carSent.size == 1) &&
+        assertTrue(homeSent.head.contains("etag-3050-standard")) &&
+        assertTrue(carSent.head.contains("etag-3050-no-daily")) &&
+        assertTrue(carAfter.size == 2 && carAfter.last.contains("etag-3050-standard"))
     },
     test("#2630: a policy push reaches only the publishing household's routers") {
       // The beta-launch blocker. `publishPolicy` iterated the WHOLE registry and sent the same
@@ -466,9 +496,9 @@ object RouterWsSpec
         (chB, sentB) <- recordingChannel
         _            <- reg.register(ridA, HouseholdId.Default, chA)
         _            <- reg.register(ridB, hhB, chB)
-        _            <- reg.publishPolicy(HouseholdScoped(HouseholdId.Default, snapA))
-        framesA      <- sentA.get
-        framesB      <- sentB.get
+        _ <- reg.publishPolicy(HouseholdScoped(HouseholdId.Default, PolicySnapshots.same(snapA)))
+        framesA <- sentA.get
+        framesB <- sentB.get
         // A's router got the policy frame, and it is the real snapshot (the seeded MAC rides it) —
         // so a "fix" that simply stopped pushing would not pass.
       } yield assertTrue(framesA.size == 1) &&
@@ -504,7 +534,11 @@ object RouterWsSpec
         mismatchPre  <- policyPushTotal("household_mismatch")
         okPre        <- policyPushTotal("ok")
         _            <- reg.register(ridB, other, ch)
-        _            <- reg.pushPolicyTo(ridB, ch, HouseholdScoped(HouseholdId.Default, snapA))
+        _            <- reg.pushPolicyTo(
+          ridB,
+          ch,
+          HouseholdScoped(HouseholdId.Default, PolicySnapshots.same(snapA)),
+        )
         frames       <- sent.get
         after        <- rRepo.findById(ridB)
         mismatchPost <- policyPushTotal("household_mismatch")
@@ -544,7 +578,9 @@ object RouterWsSpec
         chA      <- sendOnlyChannel
         _        <- failing.register(ridA, HouseholdId.Default, chA)
         // Completes normally: the failure is caught inside the registry, not propagated.
-        _        <- failing.publishPolicy(HouseholdScoped(HouseholdId.Default, emptySnapshot))
+        _        <- failing.publishPolicy(
+          HouseholdScoped(HouseholdId.Default, PolicySnapshots.same(emptySnapshot)),
+        )
         // The channel is still registered — a stamp failure is not a delivery failure, so it must
         // not deregister the router the way a `channel_closed` send failure does.
         stillA   <- failing.isConnected(ridA)
@@ -554,7 +590,9 @@ object RouterWsSpec
         _        <- dying.register(ridA, HouseholdId.Default, chB)
         _        <- dying.register(ridB, HouseholdId.Default, chC)
         // Must not die, and must reach BOTH routers: two `error` samples, not one.
-        _        <- dying.publishPolicy(HouseholdScoped(HouseholdId.Default, emptySnapshot))
+        _        <- dying.publishPolicy(
+          HouseholdScoped(HouseholdId.Default, PolicySnapshots.same(emptySnapshot)),
+        )
         // Third mode: a sink that THROWS while building its effect rather than returning a failed
         // or dying one. `foldCauseZIO` alone cannot see that — the throw happens before there is an
         // effect to fold over — so it relies on the `suspendSucceed` in `stampEtag`. Without that,
@@ -562,7 +600,9 @@ object RouterWsSpec
         throwing <- RouterWsRegistry.make((_, _) => throw new RuntimeException("sink threw"))
         chD      <- sendOnlyChannel
         _        <- throwing.register(ridA, HouseholdId.Default, chD)
-        _        <- throwing.publishPolicy(HouseholdScoped(HouseholdId.Default, emptySnapshot))
+        _        <- throwing.publishPolicy(
+          HouseholdScoped(HouseholdId.Default, PolicySnapshots.same(emptySnapshot)),
+        )
         okPost   <- etagStampTotal("ok")
         errPost  <- etagStampTotal("error")
       } yield assertTrue(errPost - errPre == 4.0) &&
@@ -591,7 +631,11 @@ object RouterWsSpec
         (_, reg)   <- buildWsRoutes
         (ch, sent) <- recordingChannel
         // Deliberately NO `register`.
-        _          <- reg.pushPolicyTo(rid, ch, HouseholdScoped(HouseholdId.Default, emptySnapshot))
+        _          <- reg.pushPolicyTo(
+          rid,
+          ch,
+          HouseholdScoped(HouseholdId.Default, PolicySnapshots.same(emptySnapshot)),
+        )
         frames     <- sent.get
         after      <- rRepo.findById(rid)
         okPost     <- etagStampTotal("ok")

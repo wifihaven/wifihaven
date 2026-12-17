@@ -1038,6 +1038,14 @@ export interface RouterSummary {
   // policy fetch. NULL for pre-#771 routers and routers that have not
   // polled yet.
   agentVersion: string | null
+  // #3050: whether profile daily time limits are enforced on this router. Off for e.g. a car
+  // travel router; minutes used there still count toward the daily total.
+  dailyLimitsApply: boolean
+}
+
+// #3050: PATCH /api/admin/routers/{id}. An absent field is left unchanged.
+export interface UpdateRouterRequest {
+  dailyLimitsApply?: boolean
 }
 
 export interface CreateRouterRequest {

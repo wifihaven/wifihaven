@@ -15,7 +15,7 @@ import type {
   ConnectionEventSeriesPage, QueryLogPage,
   PatchUserRequest,
   NamedSchedule, NamedScheduleRequest,
-  RouterSummary, SetUserPasswordRequest, SetUserPasswordResponse, SetUserProfilesRequest, TimeExtension,
+  RouterSummary, UpdateRouterRequest, SetUserPasswordRequest, SetUserPasswordResponse, SetUserProfilesRequest, TimeExtension,
   TrafficUsageBucket, TrafficUsageGroupBy, TrafficUsageResponse, UsageConfig,
   PatchDeviceRequest, PatchProfileRequest,
   SharedDevice, SharedDeviceCheckInRequest,
@@ -719,5 +719,7 @@ export const api = {
     create: (data: CreateRouterRequest) =>
       req<CreateRouterResponse>('POST', '/admin/routers', data),
     delete: (id: string) => req<void>('DELETE', `/admin/routers/${id}`),
+    update: (id: string, data: UpdateRouterRequest) =>
+      req<RouterSummary>('PATCH', `/admin/routers/${id}`, data),
   },
 }

@@ -105,8 +105,18 @@ object BlockedRoutes {
                       // #2569: unlike the access-request intake, HouseholdId.Default IS this route's
                       // pre-change behaviour on the fallback path — it resolved every read against
                       // Default unconditionally — so taking `.household` here preserves it exactly.
-                      .map(_.household)
-                      .flatMap { household => resolve(policy, blocklistRepo, household, mac, host) }
+                      // #3050: and the named router's daily-limits flag, so the page explains the
+                      // block with the variant that router enforces.
+                      .flatMap { res =>
+                        resolve(
+                          policy,
+                          blocklistRepo,
+                          res.household,
+                          res.routerDailyLimitsApply,
+                          mac,
+                          host,
+                        )
+                      }
                       .map(r => Response.json(r.toJson))
                       .catchAll(_ => ZIO.succeed(Response.json(notBlocked.toJson)))
                 }
@@ -143,6 +153,7 @@ object BlockedRoutes {
       // through EVERY read below. One household for the whole answer — a mixed derivation is how
       // household 1's profile name ended up next to household N's decision.
       household: HouseholdId,
+      dailyLimitsApply: Boolean,
       mac: MacAddress,
       host: Hostname,
   ): Task[BlockedInfoResponse] =
@@ -150,7 +161,7 @@ object BlockedRoutes {
       // #2312/#2313/#2533/#2569: the device resolution, the profile load, the settings row and the
       // day state all happen INSIDE decideDetailed, against this same `household` — so the scoping
       // guarantees those issues established are unchanged; there is simply one reader now.
-      decided <- policy.decideDetailed(household, mac.value, host.value)
+      decided <- policy.decideDetailed(household, mac.value, host.value, dailyLimitsApply)
       // #335: today's usage for the device's profile, sourced from the canonical TimeStatusService
       // — same primitive that drives the snapshot's TimeLimit decision and the admin
       // /api/time/status UI. `None` when there's no profile.
