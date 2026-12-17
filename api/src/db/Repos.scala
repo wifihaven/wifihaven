@@ -3246,7 +3246,7 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
   def setDailyLimitsApply(id: RouterId, household: HouseholdId, value: Boolean)       =
     (fr"UPDATE routers SET daily_limits_apply=$value WHERE id=$id AND" ++
       SqlFragments.householdEq(household)).update.run.transact(xa).map(_ > 0)
-  def rename(id: RouterId, household: HouseholdId, name: String)                     =
+  def rename(id: RouterId, household: HouseholdId, name: String)                      =
     DbMetrics.timed("router.rename")(
       (fr"UPDATE routers SET name=$name WHERE id=$id AND" ++
         SqlFragments.householdEq(household)).update.run.transact(xa).map(_ > 0),

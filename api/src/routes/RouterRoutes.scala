@@ -364,7 +364,7 @@ object AdminRouterSettingsRoutes {
               .mapError(ApiError.DecodeFailure(_))
             // #3062: validate before any write, so a bad name leaves every field unchanged.
             newName = upd.name.map(_.trim)
-            _       <- ZIO
+            _      <- ZIO
               .fail(ApiError.BadRequest("name required"))
               .when(newName.exists(_.isEmpty))
             // Same tenancy rule as DELETE: a router outside the admin's household is a 404.
