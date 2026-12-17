@@ -592,6 +592,8 @@ object MultiTenantScopedReadGuardSpec extends ZIOSpecDefault {
     ),
     // #3050: a Boolean probe ("did a row in THIS household change?") — takes the household.
     "RouterRepo.setDailyLimitsApply"        -> Scoped,
+    // #3062: same Boolean-probe shape — takes the household.
+    "RouterRepo.rename"                     -> Scoped,
     "RouterRepo.findByTokenHash"            -> TenancyKey(
       "the router bearer-token hash; this read is HOW the router plane learns its household " +
         "(routers.household_id), so it cannot be scoped by one (#2106). Uniqueness here rests on " +
