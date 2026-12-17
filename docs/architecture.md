@@ -371,7 +371,8 @@ device's profile or sharing changes through `PUT`/`PATCH /api/devices`, and
 checking only the router that device was last seen on). It never runs on a
 sighting, a rename, or a change to a device seen on another router, so a router
 whose first devices are already assigned keeps the allowance until someone
-assigns a device seen there. Each
+assigns a device seen there. Deleting a device and shared-device check-in/out
+do not run it either (neither makes a device configured). Each
 daily-limit variant above yields a second snapshot with the `Unmanaged` block
 lifted (`PolicyService.effectiveDeviceRules(…, allowUnassigned = true)`), giving
 four variants keyed by `RouterVariant`. Only the `Unmanaged` lane differs: a

@@ -963,7 +963,7 @@
         "uid": "${datasource}"
       },
       "title": "New-router unassigned-device allowance, by outcome (#3064)",
-      "description": "sum by (outcome) (increase(router_unassigned_allowance_total[$__rate_interval])) — closed: a newly enrolled router stopped letting devices with no profile online because every device seen on it now has one. error: the check after a device assignment change failed, so the allowance stays on until the next change; any error is worth a look. From AppMetrics.recordUnassignedAllowanceClosed / recordUnassignedAllowanceSettleFailed.",
+      "description": "sum by (outcome) (increase(router_unassigned_allowance_total[$__rate_interval])) — one sample per check of a new router's allowance for devices with no profile, run when a device seen on it has its profile or sharing changed. closed: every device seen on that router now has a profile, so it stopped letting unassigned devices online. kept: still some unassigned. error: the check failed, so the allowance stays on until the next change; any error is worth a look. From AppMetrics.recordUnassignedAllowance.",
       "type": "timeseries",
       "gridPos": {
         "h": 8,

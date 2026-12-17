@@ -1050,6 +1050,7 @@ object DeviceRoutes {
               }
             }
             _       <- invalidateSnapshot(claims.hh)
+            // #3064: a PUT always writes the device's profile (set or cleared).
             _       <- assignmentChanged(claims.hh, mac)
           } yield Response.json(s"""{"id":${id.value}}""")
           handle.mapError(ErrorMapper.errorToResponse)

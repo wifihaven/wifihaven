@@ -2430,15 +2430,19 @@ class DeviceRepoLive(xa: Transactor[Task], clock: wifihaven.shared.Clock) extend
         .transact(xa),
     )
 
+  // #3064: the router this device was last seen on. Keyed by V65's uq_devices_household_mac.
+  def lastRouterOf(mac: MacAddress, household: HouseholdId) =
+    DbMetrics.timed("device.lastRouterOf")(
+      sql"""SELECT last_router_id FROM devices WHERE household_id=$household AND mac=$mac"""
+        .query[Option[RouterId]]
+        .option
+        .map(_.flatten)
+        .transact(xa),
+    )
+
   // #2108: same projection as findByMac, AND-scoped to one household. The user-facing device routes
   // resolve through this so an hh-A admin gets a clean 404 for an hh-B MAC. Index-backed by V65's
   // uq_devices_household_mac leading column.
-  def lastRouterOf(mac: MacAddress, household: HouseholdId)                         =
-    sql"""SELECT last_router_id FROM devices WHERE household_id=$household AND mac=$mac"""
-      .query[Option[RouterId]]
-      .option
-      .map(_.flatten)
-      .transact(xa)
   def findByMacInHousehold(mac: MacAddress, household: HouseholdId)                 =
     DbMetrics.timed("device.findByMacInHousehold")(
       (fr"SELECT d.id,d.mac,d.name,d.profile_id,p.name,d.last_seen_ip,d.last_seen_at::TEXT,d.shared FROM devices d LEFT JOIN profiles p ON p.id=d.profile_id WHERE d.mac=$mac AND" ++
