@@ -33,7 +33,7 @@ that already has a home router.
 | RAM / flash | 512 MB / 256 MB NAND (about 200 MB free for packages after the flash) |
 | Wi-Fi | Dual-band Wi-Fi 6 (AX3000) |
 | Ports | 1× 2.5G WAN (`eth0`), 1× gigabit LAN (`eth1`), 1× USB-A 3.0 |
-| Power | USB-C, 5 V / 3 A. There is no power switch: it boots as soon as it has power. |
+| Power | USB-C, 5 V / 3 A. There is no power switch: it boots as soon as it has power. In a car, power it from a USB port or adapter that's only live while the car is running (§4.2). |
 | OpenWrt target | `mediatek/filogic`, profile `glinet_gl-mt3000` |
 
 The front LED can stay off after boot. That does not mean the router is
@@ -152,7 +152,8 @@ home network's name and password, those devices join automatically and keep
 the same MAC address, so WifiHaven recognizes them as the devices already
 assigned to profiles at home. With a different name, each device shows up as a
 new, unassigned device and has to be assigned again. A different name is easier
-while you're testing; switch to the home name once the router works.
+while you're testing; switch to the home name once the router works, and see
+§4.2 for what that means when the car is parked at home.
 
 ### 2.3 Install LuCI and the tethering packages
 
@@ -288,6 +289,82 @@ blocked until you assign it.
 > profile, or reach LuCI through SSH:
 > `ssh -L 8080:127.0.0.1:80 root@192.168.20.1`, then open `http://localhost:8080`.
 
+### 4.1 Daily time limits in the car
+
+On the **Routers** page, turn off **Daily time limits apply on this router** for
+the car router. Devices on it are then never blocked for running out of daily
+minutes. Pause, schedules, app rules, and blocklists still apply, and the
+minutes still count toward each profile's daily total, so time in the car shows
+up at home.
+
+### 4.2 When the car is parked at home
+
+If you give the car router your home network's name and password (§2.2),
+devices at home could join it instead of the home router. The car router
+doesn't enforce daily limits (§4.1), so a device that's over its limit would get
+internet that way. Two things prevent it. The first is enough if the car router
+never has power while it's parked at home; the second is a backup.
+
+1. **Power.** Run the router from a USB port or adapter that's only live while
+   the car is running, so it's off whenever the car is parked.
+2. **Backup: turn the car's Wi-Fi off near home.** Add the home Wi-Fi as a Travelmate
+   uplink (Services → Travelmate → Wireless Stations, on `radio0`), and move it
+   to the top of the list so it's tried before the phone's hotspot. Then install
+   a small cron job that turns the car router's own Wi-Fi off while it's
+   connected to the home Wi-Fi and back on when it leaves:
+
+   ```sh
+   cat > /usr/sbin/car-home-ap <<'SCRIPT'
+   #!/bin/sh
+   # Car Wi-Fi off while uplinked to home Wi-Fi, on otherwise. Needs two
+   # readings in a row, because toggling the APs briefly drops the uplink too.
+   HOME_SSID="YourNetwork"
+   APS="default_radio0 default_radio1"
+   STATE=/tmp/car-home-ap.state
+
+   reading=away
+   if ifstatus trm_wwan 2>/dev/null | grep -q '"up": true' &&
+      iwinfo phy0-sta0 info 2>/dev/null | grep -q "ESSID: \"$HOME_SSID\""; then
+     reading=home
+   fi
+   read -r last count 2>/dev/null < "$STATE"
+   [ "$last" = "$reading" ] && count=$((count + 1)) || count=1
+   echo "$reading $count" > "$STATE"
+   [ "$count" -ge 2 ] || exit 0
+
+   want=0; [ "$reading" = home ] && want=1
+   changed=0
+   for ap in $APS; do
+     if [ "$(uci -q get wireless.$ap.disabled)" != "$want" ]; then
+       uci set wireless.$ap.disabled="$want"; changed=1
+     fi
+   done
+   [ "$changed" = 1 ] || exit 0
+   uci commit wireless
+   logger -t car-home-ap "uplink $reading: car Wi-Fi $([ $want = 1 ] && echo off || echo on)"
+   wifi reload
+   SCRIPT
+   chmod 755 /usr/sbin/car-home-ap
+   echo '* * * * * /usr/sbin/car-home-ap' >> /etc/crontabs/root
+   /etc/init.d/cron restart
+   echo /usr/sbin/car-home-ap >> /etc/sysupgrade.conf
+   ```
+
+   Set `HOME_SSID` to the home network's name. `logread | grep car-home-ap`
+   shows each switch.
+
+The car router's Wi-Fi uplink has its own MAC address, so your home router sees
+it as a new device the first time it connects. Under a `block` household policy
+it's blocked until you assign it to the same unrestricted profile as the car
+router's WAN port (find the uplink's address with `cat /sys/class/net/phy0-sta0/address`).
+
+This was verified on the GL-MT3000 at home: the router joined the home Wi-Fi as
+soon as the uplink was added; the cron job turned the router's own Wi-Fi off on
+its second run; and the router kept its internet over the home Wi-Fi. A laptop
+that had been on the car router moved to the home router by itself. The
+turn-back-on path was tested by running the script with a different
+`HOME_SSID`, not by driving away.
+
 ## 5. Known issues on OpenWrt 25.12.6
 
 ### 5.1 Block page crash-loops after the agent install
@@ -308,7 +385,7 @@ apk add -u uhttpd uhttpd-mod-ubus uhttpd-mod-lua
 
 | Symptom | Cause and fix |
 |---|---|
-| The travel router has no internet while plugged into your home network. | Your home router's WifiHaven agent is blocking it as an unmanaged device. Assign the travel router to an unrestricted profile in the app (§2.3). |
+| The travel router has no internet while connected to your home network (cable or Wi-Fi). | Your home router's WifiHaven agent is blocking it as an unmanaged device. Assign it to an unrestricted profile in the app. Its WAN port and its Wi-Fi uplink are separate devices with different MACs (§4.2). |
 | Your laptop loses internet while it's plugged into the travel router during setup. | The laptop is sending all its traffic through the travel router, which has no internet yet. Unplug the laptop once you can reach the router another way (for example over its WAN address from the home network), or finish §2.3 first. |
 | LuCI shows the WifiHaven block page, or the browser says "connection refused". | The laptop is unassigned on this router, so it's blocked and its web traffic is redirected ([#3052](https://github.com/wifihaven/wifihaven/issues/3052)). "Refused" means the block page itself is down too (§5.1). Assign the laptop to a profile, or use `ssh -L 8080:127.0.0.1:80 root@192.168.20.1` and open `http://localhost:8080`. |
 | SSH logs in without asking for the root password. | Your SSH key is in `/etc/dropbear/authorized_keys`, so key login wins. The password is still required for LuCI and for machines without the key. |
