@@ -1,0 +1,10 @@
+#!/bin/sh /etc/rc.common
+# Start every boot with the car Wi-Fi off, before the network comes up.
+# /usr/sbin/car-wifi-switch turns it on once a phone gives the router internet.
+START=15
+boot() {
+  for ap in default_radio0 default_radio1; do
+    uci -q set wireless.$ap.disabled='1'
+  done
+  uci commit wireless
+}
