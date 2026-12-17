@@ -18,9 +18,9 @@ import zio.json.*
 import zio.test.*
 
 /**
- * #3062: an admin renames a router through `PATCH /api/admin/routers/{id}` with a `name` field.
- * The name is admin-facing only (it is not on the router wire), so a rename touches the row and
- * nothing else; `dailyLimitsApply` (#3050) is left as it was.
+ * #3062: an admin renames a router through `PATCH /api/admin/routers/{id}` with a `name` field. The
+ * name is admin-facing only (it is not on the router wire), so a rename touches the row and nothing
+ * else; `dailyLimitsApply` (#3050) is left as it was.
  */
 object RouterRenameSpec
     extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres & Clock & doobie.Transactor[Task]] {
@@ -129,8 +129,8 @@ object RouterRenameSpec
         rr             <- ZIO.service[RouterRepo]
         id             <- rr.create("Home", Sha256Hex.unsafe("e" * 64))
         (admin, token) <- adminRoutes
-        resp           <- patchRouter(admin, token, id, """{"name":"   ","dailyLimitsApply":false}""")
-        row            <- rr.findById(id).someOrFailException
+        resp <- patchRouter(admin, token, id, """{"name":"   ","dailyLimitsApply":false}""")
+        row  <- rr.findById(id).someOrFailException
       } yield assertTrue(resp.status == Status.BadRequest, row.name == "Home", row.dailyLimitsApply)
     },
     test("renaming another household's router is a 404 and changes nothing") {

@@ -344,25 +344,42 @@ object AdminRouterSettingsRoutes {
       wsRegistry: RouterWsRegistry,
   ): Routes[Any, Response] =
     Routes(
-      // #3050: per-router settings. Today the only one is `dailyLimitsApply` — whether profile daily
-      // time limits are enforced on this router (off for e.g. a car travel router).
+      // #3050: per-router settings: `dailyLimitsApply` — whether profile daily time limits are
+      // enforced on this router (off for e.g. a car travel router). #3062: `name` renames it.
       Method.PATCH / "api" / "admin" / "routers" / string("id") ->
         handler { (id: String, req: Request) =>
           val handle: ZIO[Any, ApiError, Response] = for {
-            claims  <- requireAdmin(req, auth)
-            uid     <- ZIO
+            claims <- requireAdmin(req, auth)
+            uid    <- ZIO
               .attempt(RouterId(UUID.fromString(id)))
               .orElseFail(ApiError.BadRequest("bad uuid"))
-            body    <- req.body.asString.orElseFail(ApiError.BadRequest(""))
-            upd     <- ZIO
+            body   <- req.body.asString.orElseFail(ApiError.BadRequest(""))
+            upd    <- ZIO
               .fromEither(body.fromJson[UpdateRouterRequest])
               .mapError(ApiError.DecodeFailure(_))
+            // #3062: validate before any write, so a bad name leaves every field unchanged.
+            newName = upd.name.map(_.trim)
+            _       <- ZIO
+              .fail(ApiError.BadRequest("name required"))
+              .when(newName.exists(_.isEmpty))
             // Same tenancy rule as DELETE: a router outside the admin's household is a 404.
             router  <- routerRepo
               .findById(uid)
               .mapError(ApiError.Db(_))
               .flatMap(ZIO.fromOption(_).orElseFail(ApiError.NotFound("Router not found")))
               .filterOrFail(_.householdId == claims.hh)(ApiError.NotFound("Router not found"))
+            // #3062: the name is admin-facing only — not on the router wire, not in any snapshot —
+            // so a rename is just the row; nothing to push.
+            renamed <- newName match {
+              case Some(n) if n != router.name =>
+                routerRepo
+                  .rename(uid, claims.hh, n)
+                  .mapError(ApiError.Db(_))
+                  // deleted between the read above and this write
+                  .filterOrFail(identity)(ApiError.NotFound("Router not found"))
+                  .as(router.copy(name = n))
+              case _                           => ZIO.succeed(router)
+            }
             updated <- upd.dailyLimitsApply match {
               case Some(v) if v != router.dailyLimitsApply =>
                 for {
@@ -382,8 +399,8 @@ object AdminRouterSettingsRoutes {
                     .catchAllCause(c =>
                       ZIO.logWarningCause(s"router settings: policy push failed router=$uid", c),
                     )
-                } yield router.copy(dailyLimitsApply = v)
-              case _                                       => ZIO.succeed(router)
+                } yield renamed.copy(dailyLimitsApply = v)
+              case _                                       => ZIO.succeed(renamed)
             }
           } yield Response.json(AdminRouterRoutes.toSummary(updated).toJson)
           handle.mapError(ErrorMapper.errorToResponse)

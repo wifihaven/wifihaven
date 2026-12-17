@@ -2267,7 +2267,11 @@ case class RouterSummary(
 ) derives JsonCodec
 
 // #3050: body of `PATCH /api/admin/routers/{id}`. Every field optional; an absent field is unchanged.
-case class UpdateRouterRequest(dailyLimitsApply: Option[Boolean] = None) derives JsonCodec
+// #3062: `name` renames the router (trimmed; blank is a 400). Admin-facing only, never on the wire.
+case class UpdateRouterRequest(
+    dailyLimitsApply: Option[Boolean] = None,
+    name: Option[String] = None,
+) derives JsonCodec
 
 case class RegisterRouterRequest(
     enrollmentToken: EnrollmentToken,

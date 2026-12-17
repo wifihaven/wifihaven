@@ -18,6 +18,11 @@ export function RoutersPage() {
   const [showToken, setShowToken] = useState<CreateRouterResponse | null>(null)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [searchParams, setSearchParams] = useSearchParams()
+  // #3062: inline rename. Only one router is edited at a time.
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [renameError, setRenameError] = useState<string | null>(null)
+  const [renameSaving, setRenameSaving] = useState(false)
 
   // #2235: deep link straight to the enroll dialog. The install script points the operator at
   // `${BLOCK_PAGE_URL}/routers?add=1`, so landing here opens "Enroll a Router" with no extra
@@ -81,6 +86,31 @@ export function RoutersPage() {
     }
   }
 
+  function startRename(r: RouterSummary) {
+    setRenamingId(r.id); setRenameValue(r.name); setRenameError(null)
+  }
+
+  function cancelRename() {
+    setRenamingId(null); setRenameError(null)
+  }
+
+  // #3062: rename a router, e.g. one first named after the household's shared SSID.
+  async function saveRename(r: RouterSummary) {
+    const next = renameValue.trim()
+    if (!next) { setRenameError('Name is required'); return }
+    if (next === r.name) { cancelRename(); return }
+    setRenameSaving(true)
+    try {
+      const updated = await api.routers.update(r.id, { name: next })
+      setRouters(rs => rs.map(x => (x.id === updated.id ? updated : x)))
+      cancelRename()
+    } catch (e) {
+      setRenameError(e instanceof Error ? e.message : 'Failed to rename router')
+    } finally {
+      setRenameSaving(false)
+    }
+  }
+
   async function del(r: RouterSummary) {
     if (!confirm(`Delete router "${r.name}"? Its agent will lose access. This cannot be undone.`)) return
     try {
@@ -133,7 +163,45 @@ export function RoutersPage() {
               <div key={r.id} className="border-b border-brand-border last:border-0">
                 <div className="flex items-center gap-4 px-5 py-4">
                   <div className="flex-1 min-w-0">
-                    <p className="font-medium text-brand-ink truncate">{r.name}</p>
+                    {renamingId === r.id
+                      ? <form
+                          onSubmit={e => { e.preventDefault(); saveRename(r) }}
+                          className="flex flex-wrap items-center gap-2"
+                        >
+                          <input
+                            type="text"
+                            data-testid="router-rename-input"
+                            aria-label="Router name"
+                            value={renameValue}
+                            autoFocus
+                            onChange={e => { setRenameValue(e.target.value); setRenameError(null) }}
+                            onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); cancelRename() } }}
+                            className="min-w-0 flex-1 bg-brand-surface border border-brand-border-strong rounded-lg px-3 py-1.5 text-brand-ink focus:outline-none focus:border-brand-accent"
+                          />
+                          <button
+                            type="submit"
+                            disabled={renameSaving}
+                            className="bg-brand-accent hover:bg-brand-accent-dark disabled:opacity-50 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
+                          >Save</button>
+                          <button
+                            type="button"
+                            onClick={cancelRename}
+                            className="text-xs text-brand-text-muted px-2 py-1.5"
+                          >Cancel</button>
+                          {renameError && (
+                            <p role="alert" className="basis-full text-xs text-red-700">{renameError}</p>
+                          )}
+                        </form>
+                      : <div className="flex items-center gap-2 min-w-0">
+                          <p className="font-medium text-brand-ink truncate">{r.name}</p>
+                          <button
+                            type="button"
+                            onClick={() => startRename(r)}
+                            aria-label={`Rename ${r.name}`}
+                            className="text-xs text-brand-accent hover:underline shrink-0"
+                          >Rename</button>
+                        </div>
+                    }
                     <p className="text-xs text-brand-text-muted mt-0.5 flex items-center gap-2">
                       <span className={`inline-block px-2 py-0.5 rounded font-mono ${
                         r.enrolled
