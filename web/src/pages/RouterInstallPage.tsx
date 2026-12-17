@@ -31,7 +31,7 @@ export const ROUTER_INSTALL_COMMAND =
 //
 // #2301 — each entry links to Amazon with our Associates tag (wifihaven-20). Every `amazon`
 // URL below is a VERIFIED current product listing (dp/<ASIN>) confirmed available on
-// amazon.com as of 2026-07-18 — no fabricated ASINs. If a listing later rots, swap it for the
+// amazon.com as of 2026-07-18 (the Beryl AX's on 2026-12-16) — no fabricated ASINs. If a listing later rots, swap it for the
 // rot-proof search fallback `https://www.amazon.com/s?k=<model>&tag=wifihaven-20`, which always
 // resolves and still carries the tag. The Belkin RT3200 / Linksys E8450 was dropped here: it is
 // no longer reliably available on Amazon (discontinued). Its replacement, the Netgear WAX206,
@@ -75,7 +75,8 @@ const RECOMMENDED_ROUTERS: SuggestedRouter[] = [
   },
 ]
 
-// #2398 — alternative / advanced hardware, kept but demoted out of the recommended tiers.
+// #2398 — hardware outside the recommended home tiers: the WAX206 (alternative / advanced,
+// demoted out of the tiers) and the Beryl AX (a travel router, never a home router).
 const OTHER_HARDWARE: SuggestedRouter[] = [
   {
     name: 'Netgear WAX206 (AX3200)',
@@ -85,6 +86,18 @@ const OTHER_HARDWARE: SuggestedRouter[] = [
     note: 'Ships Netgear stock firmware — flash vanilla OpenWRT first (guide below).',
     amazon: 'https://www.amazon.com/dp/B098BRF91P?tag=wifihaven-20',
     guide: 'https://wifihaven.net/install/wax206',
+  },
+  // The Beryl AX guide (#3054) covers a second router for a car or a trip that joins the same
+  // household; it is never a home router, so it isn't a tier. Listing confirmed by the operator
+  // on 2026-12-16.
+  {
+    name: 'GL.iNet Beryl AX (GL-MT3000)',
+    tier: 'Travel — second router',
+    detail:
+      'A second router for the car or a trip, not your home router. Pocket-sized Wi-Fi 6, powered over USB-C, and it gets its internet from your phone. It joins your household, so your profiles and schedules come with you.',
+    note: 'Ships GL.iNet’s forked firmware — flash vanilla OpenWRT first (guide below).',
+    amazon: 'https://www.amazon.com/dp/B0BPSGJN7T?tag=wifihaven-20',
+    guide: 'https://wifihaven.net/install/beryl-ax',
   },
 ]
 
@@ -148,9 +161,9 @@ export function RouterInstallPage() {
           </a>
           ). Until it lands, the Flint 2 (Medium) is the top recommendation.
         </div>
-        {/* #2398 — WAX206 demoted out of the recommended tiers into "other supported hardware". */}
+        {/* #2398 — hardware outside the recommended home tiers (WAX206, Beryl AX travel router). */}
         <h3 className="text-sm font-semibold text-brand-ink pt-1">Other supported hardware</h3>
-        <ul className="space-y-3">
+        <ul className="space-y-3" aria-label="Other supported hardware">
           {OTHER_HARDWARE.map(r => (
             <RouterCard key={r.name} r={r} />
           ))}
