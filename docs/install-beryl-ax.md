@@ -317,22 +317,23 @@ never has power while it's parked at home; the second is a backup.
    cat > /usr/sbin/car-home-ap <<'SCRIPT'
    #!/bin/sh
    # Car Wi-Fi off while uplinked to home Wi-Fi, on otherwise. Needs two
-   # readings in a row, because toggling the APs briefly drops the uplink too.
+   # readings in a row to switch off and three to switch back on, because
+   # toggling the APs briefly drops the uplink too.
    HOME_SSID="YourNetwork"
    APS="default_radio0 default_radio1"
    STATE=/tmp/car-home-ap.state
 
    reading=away
    if ifstatus trm_wwan 2>/dev/null | grep -q '"up": true' &&
-      iwinfo phy0-sta0 info 2>/dev/null | grep -q "ESSID: \"$HOME_SSID\""; then
+      iwinfo phy0-sta0 info 2>/dev/null | grep -qF "ESSID: \"$HOME_SSID\""; then
      reading=home
    fi
    read -r last count 2>/dev/null < "$STATE"
    [ "$last" = "$reading" ] && count=$((count + 1)) || count=1
    echo "$reading $count" > "$STATE"
-   [ "$count" -ge 2 ] || exit 0
+   want=0; need=3; [ "$reading" = home ] && { want=1; need=2; }
+   [ "$count" -ge "$need" ] || exit 0
 
-   want=0; [ "$reading" = home ] && want=1
    changed=0
    for ap in $APS; do
      if [ "$(uci -q get wireless.$ap.disabled)" != "$want" ]; then
@@ -345,13 +346,18 @@ never has power while it's parked at home; the second is a backup.
    wifi reload
    SCRIPT
    chmod 755 /usr/sbin/car-home-ap
+   sed -i '/car-home-ap/d' /etc/crontabs/root
    echo '* * * * * /usr/sbin/car-home-ap' >> /etc/crontabs/root
    /etc/init.d/cron restart
-   echo /usr/sbin/car-home-ap >> /etc/sysupgrade.conf
+   for f in /usr/sbin/car-home-ap /etc/crontabs/root; do
+     grep -qxF "$f" /etc/sysupgrade.conf || echo "$f" >> /etc/sysupgrade.conf
+   done
    ```
 
-   Set `HOME_SSID` to the home network's name. `logread | grep car-home-ap`
-   shows each switch.
+   Set `HOME_SSID` to the home network's name. The car's Wi-Fi goes off about
+   two minutes after the router connects to the home Wi-Fi, and comes back on
+   about three minutes after it leaves. `logread | grep car-home-ap` shows each
+   switch.
 
 The car router's Wi-Fi uplink has its own MAC address, so your home router sees
 it as a new device the first time it connects. Under a `block` household policy
