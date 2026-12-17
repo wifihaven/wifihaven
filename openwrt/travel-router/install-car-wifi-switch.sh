@@ -17,6 +17,21 @@ sed -i '/car-wifi-switch/d' /etc/crontabs/root
 echo "* * * * * /usr/sbin/car-wifi-switch '$HOME_SSID'" >> /etc/crontabs/root
 /etc/init.d/cron restart
 
+# Pin the MAC of the home Wi-Fi uplink. Without this, the uplink takes the
+# radio's base MAC when the car Wi-Fi is off and a derived one when it's on, so
+# the home router sees a different device after every switch.
+base=$(cat /sys/class/ieee80211/phy0/macaddress)
+first=$(printf '%02x' $(( 0x${base%%:*} | 0x02 )))
+pinned="$first:${base#*:}"
+for sec in $(uci show wireless | sed -n "s/^wireless\.\([^.]*\)\.mode='sta'$/\1/p"); do
+  if [ "$(uci -q get "wireless.$sec.ssid")" = "$HOME_SSID" ] &&
+     [ -z "$(uci -q get "wireless.$sec.macaddr")" ]; then
+    uci set "wireless.$sec.macaddr=$pinned"
+    uci commit wireless
+    echo "pinned the home uplink ($sec) to $pinned; assign this MAC at home"
+  fi
+done
+
 for f in /usr/sbin/car-wifi-switch /etc/init.d/car-wifi-switch /etc/crontabs/root; do
   grep -qxF "$f" /etc/sysupgrade.conf || echo "$f" >> /etc/sysupgrade.conf
 done
