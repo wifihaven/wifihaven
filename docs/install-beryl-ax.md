@@ -335,7 +335,7 @@ Two things handle this:
    [boot script](../openwrt/travel-router/car-wifi-switch.init), and adds them
    to `/etc/sysupgrade.conf` so they survive a firmware upgrade. It also
    pins the home uplink's MAC address (next paragraph), so add the home Wi-Fi
-   uplink first; it warns if it can't find one. It's safe to re-run, for
+   uplink first; the installer warns if it can't find one. It's safe to re-run, for
    example after changing the home network's name.
 
    The car's Wi-Fi comes on within about a minute of a phone connecting. It
@@ -358,7 +358,7 @@ MAC, and reached HTTPS sites through the home router. The cron job kept the
 router's Wi-Fi off. The phone and no-uplink cases are covered by
 [`car-wifi-switch.test.sh`](../openwrt/travel-router/car-wifi-switch.test.sh),
 which runs the script against stubbed OpenWrt commands; the switching itself
-was tested at home with an earlier version of the script. Turning on in the car with a phone hasn't been tested yet.
+was tested at home with an earlier version of the script. Turning the car Wi-Fi on in the car with a phone hasn't been tested yet.
 
 ## 5. Known issues on OpenWrt 25.12.6
 
