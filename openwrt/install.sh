@@ -137,6 +137,39 @@ ensure_dnsmasq_full() {
 }
 ensure_dnsmasq_full
 
+# #3053: upgrade uhttpd together with the modules it loads, BEFORE the agent
+# package is installed. The agent depends on uhttpd-mod-lua, and the module's
+# dependency on uhttpd isn't versioned, so on an image whose uhttpd is older
+# than the feed (seen on OpenWrt 25.12.6: uhttpd 2026.08.24 in the image,
+# uhttpd-mod-lua 2026.11.05 in the feed) installing the agent pulls a module
+# the running binary can't load, and the block-page instance crash-loops.
+# Installing/upgrading all of them in one transaction keeps them in step.
+# uhttpd-mod-ubus is included only when the image already has it (LuCI
+# images), so a headless image doesn't grow a package it never had.
+# UHTTPD_INIT is a variable so test/install_uhttpd_sync_spec.sh can stub it.
+UHTTPD_INIT=/etc/init.d/uhttpd
+sync_uhttpd_packages() {
+  _uh_pkgs="uhttpd uhttpd-mod-lua"
+  if [ "$PKG_MGR" = apk ]; then
+    apk info -e uhttpd-mod-ubus >/dev/null 2>&1 && _uh_pkgs="$_uh_pkgs uhttpd-mod-ubus"
+    info "Upgrading $_uh_pkgs together (keeps uhttpd and its modules in step)"
+    apk update >/dev/null || err "apk update failed — cannot install uhttpd packages"
+    # shellcheck disable=SC2086 # word-splitting the package list is intended
+    apk add -u $_uh_pkgs >/dev/null || err "failed to install/upgrade $_uh_pkgs"
+  else
+    opkg list-installed | grep -q '^uhttpd-mod-ubus ' && _uh_pkgs="$_uh_pkgs uhttpd-mod-ubus"
+    info "Installing/upgrading $_uh_pkgs together (keeps uhttpd and its modules in step)"
+    opkg update >/dev/null || err "opkg update failed — cannot install uhttpd packages"
+    # opkg install upgrades an already-installed package when the feed is newer.
+    # shellcheck disable=SC2086
+    opkg install $_uh_pkgs >/dev/null || err "failed to install/upgrade $_uh_pkgs"
+  fi
+  # Restart so the binary that's running is the upgraded one; a restart also
+  # clears procd's crash-loop hold if an earlier install left it crashing.
+  $UHTTPD_INIT restart >/dev/null 2>&1 || true
+}
+sync_uhttpd_packages
+
 # Auto-detect defaults.
 lan_ip=$(uci -q get network.lan.ipaddr || true)
 if [ -n "$lan_ip" ]; then
@@ -511,6 +544,26 @@ post_install_self_check() {
     | grep -Eq "^uhttpd\.[^.]+\.listen_https=.*'127\.0\.0\.1:8443'" || _sc_fail="$_sc_fail
   - no uhttpd block-page TLS listener on 127.0.0.1:8443 — blocked HTTPS
     traffic would fail with a connection reset instead of the block page."
+
+  # #3053: the UCI config above can be right while nothing is listening (a
+  # uhttpd instance in a crash loop). Probe the live listeners. curl without
+  # -f exits 0 on any HTTP response and nonzero when the connection is
+  # refused; -k because the block page's TLS cert is self-signed. Poll for up
+  # to ~10s, since setup-uhttpd-block-page.sh has just reloaded uhttpd.
+  for _sc_url in "http://127.0.0.1:8081/" "https://127.0.0.1:8443/"; do
+    _sc_try=0
+    until curl -s -k -o /dev/null --max-time 2 "$_sc_url"; do
+      _sc_try=$((_sc_try + 1))
+      [ "$_sc_try" -lt 10 ] || break
+      sleep 1
+    done
+    [ "$_sc_try" -lt 10 ] || _sc_fail="$_sc_fail
+  - the block page is not answering on ${_sc_url#*://} even though uhttpd is
+    configured for it, so blocked devices get \"connection refused\". Check
+    'logread -e uhttpd' for a crash loop. A uhttpd older than uhttpd-mod-lua
+    is a known cause (#3053): upgrade uhttpd, uhttpd-mod-ubus and
+    uhttpd-mod-lua together, then run /etc/init.d/uhttpd restart."
+  done
 
   # uci-defaults must be either consumed (its effect is visible) or pending
   # (still on disk, so `/etc/init.d/boot`'s uci_apply_defaults runs it on the

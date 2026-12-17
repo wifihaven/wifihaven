@@ -1602,6 +1602,16 @@ function M.nft(snapshot, opts)
     end
     ind("chain wifihaven_block_nat {")
     ind2("type nat hook prerouting priority dstnat; policy accept;")
+    -- #3052: traffic addressed to the router itself (LuCI on the LAN address,
+    -- any router-local v4 or v6 address) is never redirected to the block
+    -- page, or a blocked device (e.g. an operator's laptop that just joined a
+    -- new router as an Unmanaged device) can't reach the router's admin UI.
+    -- One `return` at the head of the base chain covers every DNAT below and
+    -- every wh_carve_nat_ chain it jumps to. Block-page DNAT targets are
+    -- router-local too, but NAT runs on a connection's first packet only, so
+    -- this never sees an already-redirected packet. The forward chain's
+    -- matching guard is the #1865 never-drop accept.
+    ind2("fib daddr type local return")
     if #blocked_macs_list > 0 then
       dnat4("ether saddr @blocked_macs")
     end
