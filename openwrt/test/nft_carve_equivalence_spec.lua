@@ -239,6 +239,8 @@ end
 function Oracle:prerouting(pkt)
   if pkt.dport ~= 80 and pkt.dport ~= 443 then return "none" end
   if pkt.is_loopback6 then return "none" end
+  -- #3052: traffic to the router itself is never sent to the block page.
+  if pkt.is_local then return "none" end
   local c = self:conditions(pkt.mac, pkt.family, pkt.sets)
   if c.per_mac or c.ip_only or c.global then return "redirect" end
   return "none"

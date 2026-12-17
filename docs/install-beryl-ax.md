@@ -272,7 +272,7 @@ The installer prompts, in order:
 
 After enrolling, it may also offer to set DHCP `force=1` (y/N). Answering N is fine.
 
-On OpenWrt 25.12.6, apply the uhttpd fix in [§5.1](#51-block-page-crash-loops-after-the-agent-install) first, then verify per [`install-openwrt.md` §3](install-openwrt.md#3-verify). The installer can report success while the block page is down.
+Verify per [`install-openwrt.md` §3](install-openwrt.md#3-verify). On OpenWrt 25.12.6, if you installed with an older `install.sh`, check [§5.1](#51-block-page-crash-loops-after-the-agent-install) too.
 
 Profiles, schedules, and blocklists come from the household, so devices assigned
 to a profile at home get the same rules on the travel router. A device the
@@ -281,10 +281,10 @@ named network, §2.2) is unmanaged, and under a `block` household policy it is
 blocked until you assign it.
 
 > **Admin UI from an unassigned device.** While a device is blocked, the agent
-> redirects its web traffic to the block page, and today that includes traffic
-> to the router's own address
-> ([#3052](https://github.com/wifihaven/wifihaven/issues/3052)). So an
-> unassigned laptop sees the block page instead of LuCI. Assign the laptop to a
+> redirects its web traffic to the block page, but never traffic to the router's
+> own addresses, so LuCI stays reachable
+> ([#3052](https://github.com/wifihaven/wifihaven/issues/3052)). Agents older
+> than that fix redirect LuCI too: update the agent, assign the laptop to a
 > profile, or reach LuCI through SSH:
 > `ssh -L 8080:127.0.0.1:80 root@192.168.20.1`, then open `http://localhost:8080`.
 
@@ -296,7 +296,12 @@ The agent depends on `uhttpd-mod-lua`, and `apk` installs the feed's newer build
 without upgrading the image's `uhttpd`. The two don't match; the block-page
 uhttpd instance crash-loops (`Error loading <garbage> Lua handler` in
 `logread`), and blocked devices get "connection refused" instead of the block
-page ([#3053](https://github.com/wifihaven/wifihaven/issues/3053)). Fix:
+page ([#3053](https://github.com/wifihaven/wifihaven/issues/3053)).
+
+The current `install.sh` upgrades `uhttpd` and its modules together before it
+installs the agent, and its self-check fails the install if the block page
+isn't answering on 8081 and 8443. On a router installed with an older
+`install.sh`, fix it by hand:
 
 ```sh
 apk add -u uhttpd uhttpd-mod-ubus uhttpd-mod-lua
@@ -310,7 +315,7 @@ apk add -u uhttpd uhttpd-mod-ubus uhttpd-mod-lua
 |---|---|
 | The travel router has no internet while plugged into your home network. | Your home router's WifiHaven agent is blocking it as an unmanaged device. Assign the travel router to an unrestricted profile in the app (§2.3). |
 | Your laptop loses internet while it's plugged into the travel router during setup. | The laptop is sending all its traffic through the travel router, which has no internet yet. Unplug the laptop once you can reach the router another way (for example over its WAN address from the home network), or finish §2.3 first. |
-| LuCI shows the WifiHaven block page, or the browser says "connection refused". | The laptop is unassigned on this router, so it's blocked and its web traffic is redirected ([#3052](https://github.com/wifihaven/wifihaven/issues/3052)). "Refused" means the block page itself is down too (§5.1). Assign the laptop to a profile, or use `ssh -L 8080:127.0.0.1:80 root@192.168.20.1` and open `http://localhost:8080`. |
+| LuCI shows the WifiHaven block page, or the browser says "connection refused". | The agent predates [#3052](https://github.com/wifihaven/wifihaven/issues/3052) and the laptop is unassigned, so it's blocked and its traffic to the router is redirected. "Refused" means the block page itself is down too (§5.1). Update the agent, assign the laptop to a profile, or use `ssh -L 8080:127.0.0.1:80 root@192.168.20.1` and open `http://localhost:8080`. |
 | SSH logs in without asking for the root password. | Your SSH key is in `/etc/dropbear/authorized_keys`, so key login wins. The password is still required for LuCI and for machines without the key. |
 | Travelmate says `not connected` and never connects to the hotspot. | `trm_radio` limits Travelmate to one radio and the uplink is saved on the other. Remove it with `uci delete travelmate.global.trm_radio; uci commit travelmate; /etc/init.d/travelmate restart`. |
 | The iPhone hotspot doesn't appear in the 2.4 GHz scan. | Turn on **Maximize Compatibility** under Personal Hotspot and keep the Personal Hotspot screen open while scanning. |
