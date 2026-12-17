@@ -86,6 +86,18 @@ const OTHER_HARDWARE: SuggestedRouter[] = [
     amazon: 'https://www.amazon.com/dp/B098BRF91P?tag=wifihaven-20',
     guide: 'https://wifihaven.net/install/wax206',
   },
+  // The Beryl AX guide (#3054) covers a second router for a car or a trip that joins the same
+  // household; it is never a home router, so it isn't a tier. No product listing could be
+  // verified for it, so it uses the search fallback described above.
+  {
+    name: 'GL.iNet Beryl AX (GL-MT3000)',
+    tier: 'Travel — second router',
+    detail:
+      'A second router for the car or a trip, not your home router. Pocket-sized Wi-Fi 6, powered over USB-C, and it gets its internet from your phone. It joins your household, so your profiles and schedules come with you.',
+    note: 'Ships GL.iNet’s forked firmware — flash vanilla OpenWRT first (guide below).',
+    amazon: 'https://www.amazon.com/s?k=GL.iNet+GL-MT3000&tag=wifihaven-20',
+    guide: 'https://wifihaven.net/install/beryl-ax',
+  },
 ]
 
 export function RouterInstallPage() {
