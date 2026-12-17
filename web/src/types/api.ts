@@ -1046,6 +1046,8 @@ export interface RouterSummary {
 // #3050: PATCH /api/admin/routers/{id}. An absent field is left unchanged.
 export interface UpdateRouterRequest {
   dailyLimitsApply?: boolean
+  // #3062: rename the router. Trimmed server-side; blank is a 400.
+  name?: string
 }
 
 export interface CreateRouterRequest {

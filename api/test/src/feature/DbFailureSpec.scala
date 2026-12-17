@@ -67,6 +67,7 @@ object DbFailureSpec extends ZIOSpecDefault {
     def touch(id: RouterId, etag: Option[ETag], agentVersion: Option[String]) = throwing
     def touchEtag(id: RouterId, etag: ETag)                                   = throwing
     def setDailyLimitsApply(id: RouterId, hh: HouseholdId, v: Boolean)        = throwing
+    def rename(id: RouterId, hh: HouseholdId, name: String)                   = throwing
     def recordAgentVersion(id: RouterId, v: String)                           = throwing
     def delete(id: RouterId)                                                  = throwing
   }

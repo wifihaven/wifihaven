@@ -1299,6 +1299,12 @@ trait RouterRepo {
    */
   def setDailyLimitsApply(id: RouterId, household: HouseholdId, value: Boolean): Task[Boolean]
 
+  /**
+   * #3062: rename router `id`, scoped to `household`. The caller trims and rejects a blank name.
+   * Returns false when no router with that id exists in the household (the route maps it to 404).
+   */
+  def rename(id: RouterId, household: HouseholdId, name: String): Task[Boolean]
+
   def delete(id: RouterId): Task[Unit]
 }
 
@@ -3204,6 +3210,11 @@ class RouterRepoLive(xa: Transactor[Task]) extends RouterRepo {
   def setDailyLimitsApply(id: RouterId, household: HouseholdId, value: Boolean)      =
     (fr"UPDATE routers SET daily_limits_apply=$value WHERE id=$id AND" ++
       SqlFragments.householdEq(household)).update.run.transact(xa).map(_ > 0)
+  def rename(id: RouterId, household: HouseholdId, name: String)                     =
+    DbMetrics.timed("router.rename")(
+      (fr"UPDATE routers SET name=$name WHERE id=$id AND" ++
+        SqlFragments.householdEq(household)).update.run.transact(xa).map(_ > 0),
+    )
   def delete(id: RouterId)                                                           =
     sql"DELETE FROM routers WHERE id=$id".update.run.transact(xa).unit
 }
