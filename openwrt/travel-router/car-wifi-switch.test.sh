@@ -37,6 +37,12 @@ cat > "${TMP}/bin/wifi" <<'STUB'
 #!/bin/sh
 echo reload >> "$STUB_LOG"
 STUB
+# A default route is always present, so a check that only looks at routes
+# would see a phone in every case below.
+cat > "${TMP}/bin/ip" <<'STUB'
+#!/bin/sh
+echo "default via 192.168.10.1 dev eth0"
+STUB
 chmod +x "${TMP}"/bin/*
 
 export PATH="${TMP}/bin:${PATH}"
@@ -95,6 +101,10 @@ check "home Wi-Fi wins over a plugged-in phone" "$(disabled)" 1
 reset 0
 run
 check "first run after boot with no uplink turns it off at once" "$(disabled)" 1
+
+reset 1 "none 5"
+STUB_UP="trm_wwan" run
+check "a Wi-Fi uplink with no readable network name is not a phone" "$(disabled)" 1
 
 reset 1 "none 5"
 run

@@ -14,13 +14,15 @@ STATE="${CAR_WIFI_SWITCH_STATE:-/tmp/car-wifi-switch.state}"
 
 up() { ifstatus "$1" 2>/dev/null | grep -q '"up": true'; }
 
-# Only a phone counts as an uplink: USB tethering, or a Wi-Fi uplink that isn't
-# the home network. A WAN cable doesn't, so the car Wi-Fi stays off when the
-# router is cabled into the home network.
-if up trm_wwan &&
-   iwinfo phy0-sta0 info 2>/dev/null | grep -qF "ESSID: \"$HOME_SSID\""; then
+# Only a phone counts as an uplink: USB tethering, or a Wi-Fi uplink that
+# reports a network name other than home's. A WAN cable doesn't, so the car
+# Wi-Fi stays off when the router is cabled into the home network, and an empty
+# or failed read never turns it on.
+sta=""
+up trm_wwan && sta=$(iwinfo phy0-sta0 info 2>/dev/null | sed -n 's/.*ESSID: "\(.*\)".*/\1/p')
+if [ "$sta" = "$HOME_SSID" ]; then
   reading=home
-elif up iphonewan || up usbwan || up trm_wwan; then
+elif up iphonewan || up usbwan || { [ -n "$sta" ] && [ "$sta" != "unknown" ]; }; then
   reading=phone
 else
   reading=none
