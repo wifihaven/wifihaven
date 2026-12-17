@@ -10,12 +10,17 @@
 # drops a hotspot uplink too.
 HOME_SSID="${1:?usage: car-wifi-switch <home-ssid>}"
 APS="default_radio0 default_radio1"
-STATE=/tmp/car-wifi-switch.state
+STATE="${CAR_WIFI_SWITCH_STATE:-/tmp/car-wifi-switch.state}"
 
-if ifstatus trm_wwan 2>/dev/null | grep -q '"up": true' &&
+up() { ifstatus "$1" 2>/dev/null | grep -q '"up": true'; }
+
+# Only a phone counts as an uplink: USB tethering, or a Wi-Fi uplink that isn't
+# the home network. A WAN cable doesn't, so the car Wi-Fi stays off when the
+# router is cabled into the home network.
+if up trm_wwan &&
    iwinfo phy0-sta0 info 2>/dev/null | grep -qF "ESSID: \"$HOME_SSID\""; then
   reading=home
-elif ip route show default | grep -q .; then
+elif up iphonewan || up usbwan || up trm_wwan; then
   reading=phone
 else
   reading=none

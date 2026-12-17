@@ -317,7 +317,8 @@ Two things handle this:
    Travelmate uplink (Services → Travelmate → Wireless Stations, on `radio0`)
    and move it to the top of the list, so at home it's chosen over a phone's
    hotspot. Then install a small cron job that keeps the car router's own Wi-Fi
-   on only while a phone is its uplink, over USB or a hotspot. The car Wi-Fi is
+   on only while a phone is its uplink, over USB or a hotspot. A WAN cable
+   doesn't count. The car Wi-Fi is
    off while the router is on the home Wi-Fi and while it has no uplink at all. A boot script
    also turns it off at every power-on, so the car router doesn't broadcast at
    home while it starts up:
@@ -331,9 +332,10 @@ Two things handle this:
    Use the home network's name in place of `YourNetwork`. The installer puts
    [`car-wifi-switch`](../openwrt/travel-router/car-wifi-switch) in
    `/usr/sbin`, adds a cron entry that runs it every minute, enables the
-   [boot script](../openwrt/travel-router/car-wifi-switch.init), and adds all
-   three to `/etc/sysupgrade.conf` so they survive a firmware upgrade. It also
-   pins the home uplink's MAC address (next paragraph). It's safe to re-run, for
+   [boot script](../openwrt/travel-router/car-wifi-switch.init), and adds them
+   to `/etc/sysupgrade.conf` so they survive a firmware upgrade. It also
+   pins the home uplink's MAC address (next paragraph), so add the home Wi-Fi
+   uplink first; it warns if it can't find one. It's safe to re-run, for
    example after changing the home network's name.
 
    The car's Wi-Fi comes on within about a minute of a phone connecting. It
@@ -353,10 +355,10 @@ assign that one. `uci show wireless | grep macaddr` shows it again later.
 This was verified on the GL-MT3000 at home with the installer from this repo.
 The router booted with its own Wi-Fi off, joined the home Wi-Fi with the pinned
 MAC, and reached HTTPS sites through the home router. The cron job kept the
-router's Wi-Fi off. The phone and no-uplink cases were checked on the router by running
-the script's decision logic with simulated readings, without switching the
-Wi-Fi; the switching itself was tested at home with an earlier version of the
-script. Turning on in the car with a phone hasn't been tested yet.
+router's Wi-Fi off. The phone and no-uplink cases are covered by
+[`car-wifi-switch.test.sh`](../openwrt/travel-router/car-wifi-switch.test.sh),
+which runs the script against stubbed OpenWrt commands; the switching itself
+was tested at home with an earlier version of the script. Turning on in the car with a phone hasn't been tested yet.
 
 ## 5. Known issues on OpenWrt 25.12.6
 
