@@ -23,6 +23,7 @@ const existing: RouterSummary = {
   lastSeenAt: null, lastEtag: null, createdAt: '2026-05-11T00:00:00Z',
   agentVersion: null,
   dailyLimitsApply: true,
+  allowUnassignedDevices: false,
 }
 
 const createResp: CreateRouterResponse = {
@@ -205,6 +206,23 @@ describe('RoutersPage — #3062 rename a router', () => {
     expect(api.routers.update).not.toHaveBeenCalled()
     expect(screen.getByTestId('router-rename-input')).toBeInTheDocument()
     expect(screen.getByText(/name is required/i)).toBeInTheDocument()
+  })
+})
+
+describe('RoutersPage — #3064 devices with no profile per router', () => {
+  it('shows the switch off, and turning it on PATCHes the router and reflects the result', async () => {
+    (api.routers.update as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...existing, allowUnassignedDevices: true,
+    })
+    const user = userEvent.setup()
+    render(<MemoryRouter><RoutersPage /></MemoryRouter>)
+    const box = (await screen.findByTestId('router-allow-unassigned')) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    await user.click(box)
+    expect(api.routers.update).toHaveBeenCalledWith('r1', { allowUnassignedDevices: true })
+    await waitFor(() => {
+      expect((screen.getByTestId('router-allow-unassigned') as HTMLInputElement).checked).toBe(true)
+    })
   })
 })
 
