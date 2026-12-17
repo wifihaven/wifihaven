@@ -372,7 +372,8 @@ checking only the router that device was last seen on). It never runs on a
 sighting, a rename, or a change to a device seen on another router, so a router
 whose first devices are already assigned keeps the allowance until someone
 assigns a device seen there. Deleting a device and shared-device check-in/out
-do not run it either (neither makes a device configured). Each
+do not run it either, so deleting the last unassigned device seen on a router
+leaves the allowance on until the next assignment there or a manual switch-off. Each
 daily-limit variant above yields a second snapshot with the `Unmanaged` block
 lifted (`PolicyService.effectiveDeviceRules(…, allowUnassigned = true)`), giving
 four variants keyed by `RouterVariant`. Only the `Unmanaged` lane differs: a

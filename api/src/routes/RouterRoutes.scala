@@ -473,7 +473,7 @@ object UnassignedDevicesAllowance {
                     RouterVariantPush.push(policy, wsRegistry, household, id, RouterVariant.of(r)),
                   ),
                 ),
-          ) *> ZIO.unless(closed)(AppMetrics.recordUnassignedAllowance("kept"))
+          ) *> ZIO.unless(closed)(AppMetrics.recordUnassignedAllowance("not_closed"))
         }
       })
       .catchAllCause(c =>

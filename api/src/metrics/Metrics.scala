@@ -205,7 +205,7 @@ object MetricGuard {
     // or household label (design §12).
     "shared_device_checkin_total"                 -> Set("action", "cause"),
     "shared_device_checkin_rejected_total"        -> Set("reason"),
-    // #3064 — checks of a new router's allowance for devices with no profile: `closed` | `kept` |
+    // #3064 — checks of a new router's allowance for devices with no profile: `closed` | `not_closed` |
     // `error`. No router or household label.
     "router_unassigned_allowance_total"           -> Set("outcome"),
     // #2849 — the auto-checkout job on the per-household reevaluate tick: runs by `outcome`
@@ -1534,7 +1534,8 @@ object AppMetrics {
 
   // ── New-router unassigned-device allowance (#3064) ───────────────────────────────────────────
   // One sample per `UnassignedDevicesAllowance.settle` check of a router: `closed` (its allowance
-  // turned off), `kept` (unchanged), `error` (the check failed). Bounded enum, no router label.
+  // turned off), `not_closed` (already off, or a device seen there is still unassigned), `error`
+  // (the check failed). Bounded enum, no router label.
   def recordUnassignedAllowance(outcome: String): UIO[Unit] =
     MetricGuard.counter("router_unassigned_allowance_total", Map("outcome" -> outcome))
 
