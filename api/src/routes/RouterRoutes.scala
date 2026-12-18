@@ -407,7 +407,7 @@ object AdminRouterSettingsRoutes {
             // The household's snapshots do not move — only which variant THIS router is served —
             // so no ETag moves and `invalidate` would push nothing. The REST poll picks the new
             // variant up on its next request (the router is re-read per request); a connected ws
-            // router is told here, and pushed its new variant now.
+            // router is told here, and pushed its new variant in the background (#3067).
             _       <- ZIO.when(RouterVariant.of(updated) != RouterVariant.of(router))(
               RouterVariantPush.push(policy, wsRegistry, claims.hh, uid, RouterVariant.of(updated)),
             )
@@ -418,9 +418,18 @@ object AdminRouterSettingsRoutes {
 }
 
 /**
- * #3050/#3064: tell a connected router its settings changed, and push it its new variant now. A
- * push failure is logged, never fatal: the router still gets the next push-on-change and can fall
- * back to the REST poll.
+ * #3050/#3064: tell a connected router its settings changed, and push it its new variant. A push
+ * failure is logged, never fatal: the router still gets the next push-on-change and can fall back
+ * to the REST poll.
+ *
+ * #3067: the push runs on its own fiber; the caller waits only for `setVariant`. The push reads
+ * `policy.snapshots`, which rebuilds when the cached snapshot is stale (always, right after a
+ * device write's `invalidate`), and a build can take longer than an HTTP client waits — on staging
+ * during Gate 3b many took over 10s on a saturated pool, and `PUT /api/devices` outlived the
+ * client's 60s timeout. zio-http then interrupted the handler, so the push was lost too. Same
+ * contract as `PolicyService.invalidate`: the write records the change at once, the build and push
+ * happen in the background. `setVariant` stays synchronous so a concurrent push-on-change already
+ * sends this router its new variant.
  */
 private[routes] object RouterVariantPush {
   def push(
@@ -437,13 +446,16 @@ private[routes] object RouterVariantPush {
         .catchAllCause(c =>
           ZIO.logWarningCause(s"router settings: policy push failed router=$id", c),
         )
+        .forkDaemon
+        .unit
 }
 
 /**
  * #3064: a newly enrolled router lets devices with no profile online until every device seen on it
  * has one. When a device's assignment changes (profile set or cleared, sharing turned on or off),
  * check the router that device was last seen on, turn its allowance off if every device seen there
- * is now assigned or shared, and push it its new variant.
+ * is now assigned or shared, and push it its new variant. The allowance is off when this returns;
+ * the push runs in the background ([[RouterVariantPush]], #3067).
  *
  * Runs only on an assignment change to a device seen on that router — never on a sighting, a rename
  * or a change to a device seen elsewhere — so a router keeps the allowance until someone assigns a
