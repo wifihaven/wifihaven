@@ -23,6 +23,13 @@ name: wifihaven-prod
 
 services:
   postgres:
+    # Pinned by digest on this box only (customer installs keep the floating
+    # postgres:16-alpine from docker-compose.prod.yml). update.sh pulls every
+    # 5 minutes here, so a floating tag would restart prod's DB unattended
+    # whenever upstream publishes a patch release (it did on 2026-12-16).
+    # Bump by hand in a window: this is the multi-arch index digest for
+    # postgres:16-alpine = PG 16.16, read from Docker Hub on 2026-12-18.
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     # Sizing (#3024): prod Postgres is ~7 GB on disk with a small working set,
     # but the box also runs Plex, whose transcodes stall the QLC NVMe and push
     # the kernel into swap. Give Postgres its own 1 GB of shared_buffers so its
@@ -72,7 +79,7 @@ services:
   # network and can't reach this box, so prod's app metrics are shipped from
   # here: scrape the API over the compose network, remote_write to Grafana
   # Cloud Prometheus. Same Alloy pin as deploy/alloy/Dockerfile. If this box is
-  # down, so is Alloy; the external uptime check (alert C8,
+  # down, so is Alloy; the external uptime check (alert C9,
   # infra/grafana/synthetic-monitoring.tf) covers that case.
   #
   # Required settings fail `compose up` (":?") rather than start a scraper that
