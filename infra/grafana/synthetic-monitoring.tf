@@ -4,7 +4,7 @@
 # prod's metrics. If the box, its uplink or the tunnel goes down, Alloy goes
 # down with it, so the metrics-based C5 ("API down / metrics silent") can't tell
 # a dead API from a dead scraper. This check runs from Grafana Cloud's own
-# public probes, outside the box, and feeds the C8 rule in
+# public probes, outside the box, and feeds the C9 rule in
 # alerting-rules-critical.tf.
 #
 # Synthetic Monitoring needs its own API access (provider sm_url /

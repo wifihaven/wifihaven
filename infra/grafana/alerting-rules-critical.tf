@@ -1,5 +1,5 @@
-# Critical (page-now) alert rules — C1–C8
-# (#1404, parent #1381). Implements docs/design/alerting.md §7.1. C8 (#3024)
+# Critical (page-now) alert rules — C1–C9
+# (#1404, parent #1381). Implements docs/design/alerting.md §7.1. C9 (#3024)
 # is the external Synthetic Monitoring check on prod /api/health.
 #
 # Stacks on the warning set (#1405, alerting-rules-warning.tf): shares the
@@ -109,8 +109,8 @@ locals {
       env       = "prod"
       summary   = "http_requests_total{env=\"prod\"} absent for 2m — the API process is dead or its scrape target is gone (the C6 5xx ratio can't even be computed). While the API is up the series is present and absent() yields nothing → no-data → OK; when it vanishes absent() returns 1 and this fires. If the Alloy scrape later exposes up{job=\"wifihaven-api\",env=\"prod\"}, prefer up == 0 (distinguishes scrape-failed from no-requests) — switch only after confirming that series exists (§7.1 C5)."
     }
-    c8 = {
-      title     = "C8 Prod /api/health unreachable (external probes)"
+    c9 = {
+      title     = "C9 Prod /api/health unreachable (external probes)"
       expr      = "avg(probe_success{job=\"wifihaven-prod-api-health\"})"
       window_s  = 300
       op        = "lt"
@@ -167,7 +167,7 @@ locals {
   }
 }
 
-# One group holds C1–C7 (prod, critical) plus the C4/C6 staging twins (warning).
+# One group holds C1–C9 (prod, critical) plus the C4/C6 staging twins (warning).
 # Group membership is organizational only; the notification policy in
 # alerting.tf routes each rule by its severity/env labels.
 resource "grafana_rule_group" "critical" {

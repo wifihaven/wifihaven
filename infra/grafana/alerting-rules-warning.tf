@@ -633,7 +633,7 @@ locals {
     # dump is uploaded to R2 and listed there; Alloy on the home server ships it.
     # 30h = one missed nightly run plus slack for the 10-minute randomized delay.
     # No-data (before cutover, while env="home", or before the first backup)
-    # stays OK; the external uptime check C8 covers the box being down.
+    # stays OK; the external uptime check C9 covers the box being down.
     w21 = {
       title    = "W21 Prod backup is stale"
       expr     = "time() - max(wifihaven_backup_last_success_timestamp_seconds{env=\"prod\"})"
