@@ -1034,7 +1034,9 @@ trait BlocklistRepo {
    *
    * It only sees writes made in this process. Every write to the table goes through this repo, and
    * each API service runs one instance (`render.yaml`, `numInstances: 1`); a second instance, or a
-   * hand-edited table, would need the versions to come from the database instead.
+   * hand-edited table, would need the versions to come from the database instead. During a deploy
+   * the old instance briefly overlaps the new one and does not see the new one's boot-seed writes,
+   * so it keeps shipping the old versions until cutover; the new instance reads the catalog fresh.
    */
   def contentGeneration: UIO[Long]
 

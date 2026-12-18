@@ -151,7 +151,7 @@ object PolicySnapshotBlocklistCatalogSpec
           blr,
           onLoad = cat =>
             ZIO
-              .whenZIO(held.getAndSet(true).map(already => cat == ads && !already))(
+              .whenZIO(if cat == ads then held.getAndSet(true).map(!_) else ZIO.succeed(false))(
                 loaded.succeed(()) *> release.await,
               )
               .unit,
