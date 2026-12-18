@@ -1024,6 +1024,22 @@ trait BlocklistRepo {
   def deleteHosts(cat: BlocklistId, hosts: List[Hostname]): Task[Int]
   def loadAll: Task[Map[BlocklistId, Set[Hostname]]]
 
+  /**
+   * #3070: a counter that moves after every write to `blocklist_domains` made through this repo
+   * (`insertBatch`, `clearCategory`, `deleteHosts`), whether the write succeeded or not. A reader
+   * that derives something from the catalog stamps the value it read BEFORE its read and treats the
+   * result as current only while the counter still holds that value. This is what lets
+   * `PolicyServiceLive` keep each list's version in memory instead of re-reading the whole catalog
+   * on every snapshot build.
+   *
+   * It only sees writes made in this process. Every write to the table goes through this repo, and
+   * each API service runs one instance (`render.yaml`, `numInstances: 1`); a second instance, or a
+   * hand-edited table, would need the versions to come from the database instead. During a deploy
+   * the old instance briefly overlaps the new one and does not see the new one's boot-seed writes,
+   * so it keeps shipping the old versions until cutover; the new instance reads the catalog fresh.
+   */
+  def contentGeneration: UIO[Long]
+
   // #1983: for each of the given EXACT domains, which category blocklists
   // contain it. The caller passes the bounded set of app-host apex candidates
   // (each host + its parent suffixes), so this is O(candidates) index probes on
@@ -2808,11 +2824,22 @@ class AlertRepoLive(xa: Transactor[Task]) extends AlertRepo {
 }
 
 class BlocklistRepoLive(xa: Transactor[Task]) extends BlocklistRepo {
-  def insertBatch(ds: List[(String, String)]) = Update[(String, String)](
-    "INSERT INTO blocklist_domains(domain,category) VALUES(?,?) ON CONFLICT DO NOTHING",
-  ).updateMany(ds).transact(xa)
-  def clearCategory(cat: BlocklistId)         =
-    sql"DELETE FROM blocklist_domains WHERE category=${cat.value}".update.run.transact(xa).unit
+  // #3070: see `BlocklistRepo.contentGeneration`. Bumped in `ensuring`, so after the write's commit
+  // and also after a failed or interrupted write: a needless bump only costs one catalog re-read,
+  // while a missed one would leave a stale version cached.
+  private val generation           = new java.util.concurrent.atomic.AtomicLong(0L)
+  def contentGeneration: UIO[Long] = ZIO.succeed(generation.get)
+  private def bumpingGeneration[A](write: Task[A]): Task[A] =
+    write.ensuring(ZIO.succeed(generation.incrementAndGet()))
+
+  def insertBatch(ds: List[(String, String)]) = bumpingGeneration(
+    Update[(String, String)](
+      "INSERT INTO blocklist_domains(domain,category) VALUES(?,?) ON CONFLICT DO NOTHING",
+    ).updateMany(ds).transact(xa),
+  )
+  def clearCategory(cat: BlocklistId)         = bumpingGeneration(
+    sql"DELETE FROM blocklist_domains WHERE category=${cat.value}".update.run.transact(xa).unit,
+  )
   def listCategories                          = DbMetrics.timed("blocklist.listCategories")(
     sql"SELECT DISTINCT category FROM blocklist_domains ORDER BY category"
       .query[BlocklistId]
@@ -2827,9 +2854,11 @@ class BlocklistRepoLive(xa: Transactor[Task]) extends BlocklistRepo {
   def deleteHosts(cat: BlocklistId, hosts: List[Hostname]) =
     if hosts.isEmpty then ZIO.succeed(0)
     else
-      Update[(String, String)](
-        "DELETE FROM blocklist_domains WHERE category=? AND domain=?",
-      ).updateMany(hosts.map(h => (cat.value, h.value))).transact(xa)
+      bumpingGeneration(
+        Update[(String, String)](
+          "DELETE FROM blocklist_domains WHERE category=? AND domain=?",
+        ).updateMany(hosts.map(h => (cat.value, h.value))).transact(xa),
+      )
   def loadCategory(cat: BlocklistId)                       =
     DbMetrics.timed("blocklist.loadCategory")(
       sql"SELECT domain FROM blocklist_domains WHERE category=${cat.value}"
