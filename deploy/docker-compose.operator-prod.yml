@@ -79,7 +79,7 @@ services:
   # network and can't reach this box, so prod's app metrics are shipped from
   # here: scrape the API over the compose network, remote_write to Grafana
   # Cloud Prometheus. Same Alloy pin as deploy/alloy/Dockerfile. If this box is
-  # down, so is Alloy; the external uptime check (alert C8,
+  # down, so is Alloy; the external uptime check (alert C9,
   # infra/grafana/synthetic-monitoring.tf) covers that case.
   #
   # Required settings fail `compose up` (":?") rather than start a scraper that
