@@ -237,7 +237,7 @@ object AppsOverBudgetSpec
       snap <- svc.snapshot
       ds   <- ZIO.foreach(hosts.toList)(h =>
         svc
-          .decideDetailed(hh, mac.value, h, dailyLimitsApply = true)
+          .decideDetailed(hh, mac.value, h, RouterVariant.Standard)
           .map(d => h -> (snapReachable(snap, p, h), d)),
       )
     } yield ds.map { case (h, (s, d)) =>
@@ -287,7 +287,7 @@ object AppsOverBudgetSpec
           _   <- traffic(r, macA, "control.com", at(thu, 12), 20)
           svc <- policyAt(nowThu)
           v   <- verdicts(svc, a, macA, "youtube.com", "control.com")
-          d   <- svc.decideDetailed(hh, macA.value, "youtube.com", dailyLimitsApply = true)
+          d   <- svc.decideDetailed(hh, macA.value, "youtube.com", RouterVariant.Standard)
         } yield assertTrue(
           blocked(v, "youtube.com"),
           reachable(v, "control.com"),
@@ -319,8 +319,8 @@ object AppsOverBudgetSpec
           v    <- verdicts(svc, a, macA, "roblox.com", "minecraft.net", "youtube.com", "khan.org")
           snap <- svc.snapshot
           allowed = snap.profiles(a).rules.extraAllowed.map(_.value).toSet
-          d  <- svc.decideDetailed(hh, macA.value, "roblox.com", dailyLimitsApply = true)
-          dm <- svc.decideDetailed(hh, macA.value, "minecraft.net", dailyLimitsApply = true)
+          d  <- svc.decideDetailed(hh, macA.value, "roblox.com", RouterVariant.Standard)
+          dm <- svc.decideDetailed(hh, macA.value, "minecraft.net", RouterVariant.Standard)
         } yield assertTrue(
           blocked(v, "roblox.com"),
           blocked(v, "minecraft.net"),
@@ -347,7 +347,7 @@ object AppsOverBudgetSpec
           _   <- traffic(r, macA, "control.com", at(thu, 12), 10)
           svc <- policyAt(nowThu)
           v   <- verdicts(svc, a, macA, "youtube.com", "control.com")
-          d   <- svc.decideDetailed(hh, macA.value, "youtube.com", dailyLimitsApply = true)
+          d   <- svc.decideDetailed(hh, macA.value, "youtube.com", RouterVariant.Standard)
         } yield assertTrue(
           blocked(v, "youtube.com"),
           reachable(v, "control.com"),
@@ -369,7 +369,7 @@ object AppsOverBudgetSpec
           _   <- traffic(r, macA, "youtube.com", at(thu, 12), 20)
           svc <- policyAt(nowThu)
           v   <- verdicts(svc, a, macA, "roblox.com", "minecraft.net", "youtube.com")
-          d   <- svc.decideDetailed(hh, macA.value, "minecraft.net", dailyLimitsApply = true)
+          d   <- svc.decideDetailed(hh, macA.value, "minecraft.net", RouterVariant.Standard)
         } yield assertTrue(
           blocked(v, "roblox.com"),
           blocked(v, "minecraft.net"),
@@ -755,7 +755,7 @@ object AppsOverBudgetSpec
           _   <- traffic(r, macA, "khan.org", at(thu, 12), 60)
           svc <- policyAt(nowThu)
           v   <- verdicts(svc, a, macA, "youtube.com", "khan.org")
-          d   <- svc.decideDetailed(hh, macA.value, "youtube.com", dailyLimitsApply = true)
+          d   <- svc.decideDetailed(hh, macA.value, "youtube.com", RouterVariant.Standard)
         } yield assertTrue(
           blocked(v, "youtube.com"),
           reachable(v, "khan.org"),

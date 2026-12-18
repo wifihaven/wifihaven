@@ -2081,6 +2081,10 @@ case class Router(
     // Minutes used on it still count toward the profile's daily total. Server-side only — never on
     // the router wire.
     dailyLimitsApply: Boolean = true,
+    // #3064: when true, devices with no profile are not blocked as `Unmanaged` on THIS router (the
+    // snapshot served to it omits that block). On for a newly created router; turns itself off once
+    // every device last seen on it has a profile. Server-side only — never on the router wire.
+    allowUnassignedDevices: Boolean = false,
 ) derives JsonCodec
 
 case class TrafficReport(
@@ -2264,6 +2268,8 @@ case class RouterSummary(
     agentVersion: Option[String] = None,
     // #3050: whether profile daily time limits are enforced on this router.
     dailyLimitsApply: Boolean = true,
+    // #3064: whether devices with no profile may get online through this router.
+    allowUnassignedDevices: Boolean = false,
 ) derives JsonCodec
 
 // #3050: body of `PATCH /api/admin/routers/{id}`. Every field optional; an absent field is unchanged.
@@ -2271,6 +2277,8 @@ case class RouterSummary(
 case class UpdateRouterRequest(
     dailyLimitsApply: Option[Boolean] = None,
     name: Option[String] = None,
+    // #3064
+    allowUnassignedDevices: Option[Boolean] = None,
 ) derives JsonCodec
 
 case class RegisterRouterRequest(

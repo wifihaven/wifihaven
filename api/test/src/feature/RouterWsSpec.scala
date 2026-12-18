@@ -4,7 +4,7 @@ import wifihaven.api.{ErrorBoundary, Readiness}
 import wifihaven.api.db.*
 import wifihaven.api.metrics.{HttpMetrics, RouterMetricsService}
 import wifihaven.api.observability.LoggingMiddleware
-import wifihaven.api.policy.{HouseholdScoped, PolicyServiceLive, PolicySnapshots}
+import wifihaven.api.policy.{HouseholdScoped, PolicyServiceLive, PolicySnapshots, RouterVariant}
 import wifihaven.api.routes.*
 import wifihaven.shared.*
 import wifihaven.shared.types.*
@@ -451,13 +451,18 @@ object RouterWsSpec
         carId  = RouterId(UUID.randomUUID())
         std    = emptySnapshot.copy(etag = ETag.unsafe("etag-3050-standard"))
         lifted = emptySnapshot.copy(etag = ETag.unsafe("etag-3050-no-daily"))
-        both   = HouseholdScoped(HouseholdId.Default, PolicySnapshots(std, lifted))
+        both   = HouseholdScoped(HouseholdId.Default, PolicySnapshots(std, lifted, std, lifted))
         _        <- reg.register(homeId, HouseholdId.Default, homeCh)
-        _        <- reg.register(carId, HouseholdId.Default, carCh, dailyLimitsApply = false)
+        _        <- reg.register(
+          carId,
+          HouseholdId.Default,
+          carCh,
+          RouterVariant(dailyLimitsApply = false, allowUnassignedDevices = false),
+        )
         _        <- reg.publishPolicy(both)
         homeSent <- home.get
         carSent  <- car.get
-        _        <- reg.setDailyLimitsApply(carId, true)
+        _        <- reg.setVariant(carId, RouterVariant.Standard)
         _        <- reg.pushPolicyToRouter(carId, both)
         carAfter <- car.get
       } yield assertTrue(homeSent.size == 1, carSent.size == 1) &&

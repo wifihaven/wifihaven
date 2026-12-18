@@ -1041,13 +1041,17 @@ export interface RouterSummary {
   // #3050: whether profile daily time limits are enforced on this router. Off for e.g. a car
   // travel router; minutes used there still count toward the daily total.
   dailyLimitsApply: boolean
+  // #3064: whether devices with no profile may get online through this router. On for a newly
+  // enrolled router; turns itself off once every device seen on it has a profile.
+  allowUnassignedDevices: boolean
 }
 
-// #3050: PATCH /api/admin/routers/{id}. An absent field is left unchanged.
+// #3050/#3064: PATCH /api/admin/routers/{id}. An absent field is left unchanged.
 export interface UpdateRouterRequest {
   dailyLimitsApply?: boolean
   // #3062: rename the router. Trimmed server-side; blank is a 400.
   name?: string
+  allowUnassignedDevices?: boolean
 }
 
 export interface CreateRouterRequest {

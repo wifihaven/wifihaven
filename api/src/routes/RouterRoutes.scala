@@ -3,6 +3,7 @@ package wifihaven.api.routes
 import wifihaven.api.auth.*
 import wifihaven.api.db.*
 import wifihaven.api.observability.LogContext
+import wifihaven.api.metrics.AppMetrics
 import wifihaven.api.policy.*
 import wifihaven.shared.*
 import wifihaven.shared.types.*
@@ -179,7 +180,7 @@ object RouterRoutes {
             result <- policy
               // #2107: scope the per-host decision to the router's household, so a MAC that exists
               // in another household never resolves the other tenant's device/profile row here.
-              // #3050: and honour this router's own `dailyLimitsApply`, as its snapshot does.
+              // #3050/#3064: and honour this router's own settings, as its snapshot does.
               .decideFor(router, dreq.mac.value, dreq.hostname.value)
               .mapError(ApiError.Db(_))
             _      <- ZIO
@@ -277,7 +278,9 @@ object AdminRouterRoutes {
             enrollmentToken = EnrollmentToken.unsafe(newEnrollmentToken())
             etHash          = PolicyService.hashToken(enrollmentToken.value)
             id <- routerRepo
-              .create(cr.name.trim, etHash, householdId)
+              // #3064: a new router lets devices with no profile online until they are all
+              // assigned (it turns itself off then — `UnassignedDevicesAllowance`).
+              .create(cr.name.trim, etHash, householdId, allowUnassignedDevices = true)
               .mapError(ApiError.Db(_))
           } yield Response.json(CreateRouterResponse(id, cr.name.trim, enrollmentToken).toJson)
           handle.mapError(ErrorMapper.errorToResponse)
@@ -321,6 +324,7 @@ object AdminRouterRoutes {
       createdAt = r.createdAt,
       agentVersion = r.agentVersion,
       dailyLimitsApply = r.dailyLimitsApply,
+      allowUnassignedDevices = r.allowUnassignedDevices,
     )
 
   private def newEnrollmentToken(): String = {
@@ -344,8 +348,9 @@ object AdminRouterSettingsRoutes {
       wsRegistry: RouterWsRegistry,
   ): Routes[Any, Response] =
     Routes(
-      // #3050: per-router settings: `dailyLimitsApply` — whether profile daily time limits are
-      // enforced on this router (off for e.g. a car travel router). #3062: `name` renames it.
+      // #3050/#3064: per-router settings — `dailyLimitsApply` (whether profile daily time limits are
+      // enforced on this router; off for e.g. a car travel router) and `allowUnassignedDevices`
+      // (whether devices with no profile may get online through it). #3062: `name` renames it.
       Method.PATCH / "api" / "admin" / "routers" / string("id") ->
         handler { (id: String, req: Request) =>
           val handle: ZIO[Any, ApiError, Response] = for {
@@ -359,15 +364,17 @@ object AdminRouterSettingsRoutes {
               .mapError(ApiError.DecodeFailure(_))
             // #3062: validate before any write, so a bad name leaves every field unchanged.
             newName = upd.name.map(_.trim)
-            _       <- ZIO
+            _      <- ZIO
               .fail(ApiError.BadRequest("name required"))
               .when(newName.exists(_.isEmpty))
             // Same tenancy rule as DELETE: a router outside the admin's household is a 404.
-            router  <- routerRepo
+            router <- routerRepo
               .findById(uid)
               .mapError(ApiError.Db(_))
               .flatMap(ZIO.fromOption(_).orElseFail(ApiError.NotFound("Router not found")))
               .filterOrFail(_.householdId == claims.hh)(ApiError.NotFound("Router not found"))
+            // deleted between the read above and a write below
+            gone = ApiError.NotFound("Router not found")
             // #3062: the name is admin-facing only — not on the router wire, not in any snapshot —
             // so a rename is just the row; nothing to push.
             renamed <- newName match {
@@ -375,35 +382,102 @@ object AdminRouterSettingsRoutes {
                 routerRepo
                   .rename(uid, claims.hh, n)
                   .mapError(ApiError.Db(_))
-                  // deleted between the read above and this write
-                  .filterOrFail(identity)(ApiError.NotFound("Router not found"))
+                  .filterOrFail(identity)(gone)
                   .as(router.copy(name = n))
               case _                           => ZIO.succeed(router)
             }
-            updated <- upd.dailyLimitsApply match {
-              case Some(v) if v != router.dailyLimitsApply =>
-                for {
-                  _ <- routerRepo
-                    .setDailyLimitsApply(uid, claims.hh, v)
-                    .mapError(ApiError.Db(_))
-                    // deleted between the read above and this write
-                    .filterOrFail(identity)(ApiError.NotFound("Router not found"))
-                  // The household's snapshots do not move — only which variant THIS router is
-                  // served — so no ETag moves and `invalidate` would push nothing. The REST poll
-                  // picks the new variant up on its next request (the router is re-read per
-                  // request); a connected ws router is told here, and pushed its new variant now.
-                  _ <- wsRegistry.setDailyLimitsApply(uid, v)
-                  _ <- policy
-                    .snapshots(claims.hh)
-                    .flatMap(s => wsRegistry.pushPolicyToRouter(uid, HouseholdScoped(claims.hh, s)))
-                    .catchAllCause(c =>
-                      ZIO.logWarningCause(s"router settings: policy push failed router=$uid", c),
-                    )
-                } yield renamed.copy(dailyLimitsApply = v)
-              case _                                       => ZIO.succeed(renamed)
+            r1      <- upd.dailyLimitsApply.filter(_ != router.dailyLimitsApply) match {
+              case Some(v) =>
+                routerRepo
+                  .setDailyLimitsApply(uid, claims.hh, v)
+                  .mapError(ApiError.Db(_))
+                  .filterOrFail(identity)(gone)
+                  .as(renamed.copy(dailyLimitsApply = v))
+              case None    => ZIO.succeed(renamed)
             }
+            updated <- upd.allowUnassignedDevices.filter(_ != router.allowUnassignedDevices) match {
+              case Some(v) =>
+                routerRepo
+                  .setAllowUnassignedDevices(uid, claims.hh, v)
+                  .mapError(ApiError.Db(_))
+                  .filterOrFail(identity)(gone)
+                  .as(r1.copy(allowUnassignedDevices = v))
+              case None    => ZIO.succeed(r1)
+            }
+            // The household's snapshots do not move — only which variant THIS router is served —
+            // so no ETag moves and `invalidate` would push nothing. The REST poll picks the new
+            // variant up on its next request (the router is re-read per request); a connected ws
+            // router is told here, and pushed its new variant now.
+            _       <- ZIO.when(RouterVariant.of(updated) != RouterVariant.of(router))(
+              RouterVariantPush.push(policy, wsRegistry, claims.hh, uid, RouterVariant.of(updated)),
+            )
           } yield Response.json(AdminRouterRoutes.toSummary(updated).toJson)
           handle.mapError(ErrorMapper.errorToResponse)
         },
     )
+}
+
+/**
+ * #3050/#3064: tell a connected router its settings changed, and push it its new variant now. A
+ * push failure is logged, never fatal: the router still gets the next push-on-change and can fall
+ * back to the REST poll.
+ */
+private[routes] object RouterVariantPush {
+  def push(
+      policy: PolicyService,
+      wsRegistry: RouterWsRegistry,
+      household: HouseholdId,
+      id: RouterId,
+      variant: RouterVariant,
+  ): UIO[Unit] =
+    wsRegistry.setVariant(id, variant) *>
+      policy
+        .snapshots(household)
+        .flatMap(s => wsRegistry.pushPolicyToRouter(id, HouseholdScoped(household, s)))
+        .catchAllCause(c =>
+          ZIO.logWarningCause(s"router settings: policy push failed router=$id", c),
+        )
+}
+
+/**
+ * #3064: a newly enrolled router lets devices with no profile online until every device seen on it
+ * has one. When a device's assignment changes (profile set or cleared, sharing turned on or off),
+ * check the router that device was last seen on, turn its allowance off if every device seen there
+ * is now assigned or shared, and push it its new variant.
+ *
+ * Runs only on an assignment change to a device seen on that router — never on a sighting, a rename
+ * or a change to a device seen elsewhere — so a router keeps the allowance until someone assigns a
+ * device seen there.
+ */
+object UnassignedDevicesAllowance {
+  def settle(
+      routerRepo: RouterRepo,
+      deviceRepo: DeviceRepo,
+      policy: PolicyService,
+      wsRegistry: RouterWsRegistry,
+  )(household: HouseholdId, mac: MacAddress): UIO[Unit] =
+    deviceRepo
+      .lastRouterOf(mac, household)
+      .flatMap(ZIO.foreachDiscard(_) { id =>
+        routerRepo.closeSettledUnassignedAllowance(id, household).flatMap { closed =>
+          ZIO.when(closed)(
+            AppMetrics.recordUnassignedAllowance("closed") *>
+              ZIO.logInfo(
+                s"router settings: every device on router=$id has a profile; " +
+                  "no longer allowing unassigned devices",
+              ) *>
+              routerRepo
+                .findById(id)
+                .flatMap(r =>
+                  ZIO.foreachDiscard(r)(r =>
+                    RouterVariantPush.push(policy, wsRegistry, household, id, RouterVariant.of(r)),
+                  ),
+                ),
+          ) *> ZIO.unless(closed)(AppMetrics.recordUnassignedAllowance("not_closed"))
+        }
+      })
+      .catchAllCause(c =>
+        AppMetrics.recordUnassignedAllowance("error") *>
+          ZIO.logErrorCause(s"unassigned-device allowance check failed household=$household", c),
+      )
 }

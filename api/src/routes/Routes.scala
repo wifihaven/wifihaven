@@ -987,6 +987,10 @@ object DeviceRoutes {
       // Defaulted to a no-op so test call sites keep their arity; production passes
       // `policy.invalidate`.
       invalidateSnapshot: HouseholdId => UIO[Unit] = _ => ZIO.unit,
+      // #3064: a device's profile or sharing changed — production passes
+      // `UnassignedDevicesAllowance.settle`, which may end the allowance for devices with no
+      // profile on the router it was last seen on. Defaulted to a no-op for test call sites.
+      assignmentChanged: (HouseholdId, MacAddress) => UIO[Unit] = (_, _) => ZIO.unit,
   ): Routes[Any, Response] =
     Routes(
       Method.GET / "api" / "devices"                    ->
@@ -1046,6 +1050,8 @@ object DeviceRoutes {
               }
             }
             _       <- invalidateSnapshot(claims.hh)
+            // #3064: a PUT always writes the device's profile (set or cleared).
+            _       <- assignmentChanged(claims.hh, mac)
           } yield Response.json(s"""{"id":${id.value}}""")
           handle.mapError(ErrorMapper.errorToResponse)
         },
@@ -1146,6 +1152,10 @@ object DeviceRoutes {
               )
             }
             _ <- invalidateSnapshot(claims.hh)
+            // #3064: only an assignment change can settle a router's allowance, not a rename.
+            _ <- ZIO.when(profileOpt.isDefined || sharedOpt.isDefined)(
+              assignmentChanged(claims.hh, normalized),
+            )
           } yield Response.ok
           handle.mapError(ErrorMapper.errorToResponse)
         },

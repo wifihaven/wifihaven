@@ -112,7 +112,7 @@ object BlockedRoutes {
                           policy,
                           blocklistRepo,
                           res.household,
-                          res.routerDailyLimitsApply,
+                          res.routerVariant,
                           mac,
                           host,
                         )
@@ -153,7 +153,7 @@ object BlockedRoutes {
       // through EVERY read below. One household for the whole answer — a mixed derivation is how
       // household 1's profile name ended up next to household N's decision.
       household: HouseholdId,
-      dailyLimitsApply: Boolean,
+      variant: RouterVariant,
       mac: MacAddress,
       host: Hostname,
   ): Task[BlockedInfoResponse] =
@@ -161,7 +161,7 @@ object BlockedRoutes {
       // #2312/#2313/#2533/#2569: the device resolution, the profile load, the settings row and the
       // day state all happen INSIDE decideDetailed, against this same `household` — so the scoping
       // guarantees those issues established are unchanged; there is simply one reader now.
-      decided <- policy.decideDetailed(household, mac.value, host.value, dailyLimitsApply)
+      decided <- policy.decideDetailed(household, mac.value, host.value, variant)
       // #335: today's usage for the device's profile, sourced from the canonical TimeStatusService
       // — same primitive that drives the snapshot's TimeLimit decision and the admin
       // /api/time/status UI. `None` when there's no profile.

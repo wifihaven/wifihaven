@@ -3,6 +3,7 @@ package wifihaven.api.routes
 import wifihaven.api.auth.BlockPageToken
 import wifihaven.api.db.RouterRepo
 import wifihaven.api.metrics.AppMetrics
+import wifihaven.api.policy.RouterVariant
 import wifihaven.shared.types.{HouseholdId, RouterId}
 import zio.*
 
@@ -69,9 +70,9 @@ object BlockPageHousehold {
   enum Resolution {
     // The case params are `hh`, not `household`, so they don't collide with the `household`
     // accessor below — which is the one every caller uses.
-    // #3050: `dailyLimitsApply` is the named router's own flag, so the block page explains a block
+    // #3050/#3064: `variant` is the named router's own settings, so the block page explains a block
     // with the same policy variant that router enforces.
-    case FromToken(hh: HouseholdId, dailyLimitsApply: Boolean)
+    case FromToken(hh: HouseholdId, variant: RouterVariant)
     case Fallback(hh: HouseholdId)
 
     def household: HouseholdId = this match {
@@ -84,10 +85,10 @@ object BlockPageHousehold {
       case Fallback(_)     => false
     }
 
-    /** #3050: whether daily limits apply on the router behind this request (true on fallback). */
-    def routerDailyLimitsApply: Boolean = this match {
-      case FromToken(_, d) => d
-      case Fallback(_)     => true
+    /** #3050/#3064: the variant of the router behind this request (standard on fallback). */
+    def routerVariant: RouterVariant = this match {
+      case FromToken(_, v) => v
+      case Fallback(_)     => RouterVariant.Standard
     }
   }
 
@@ -147,7 +148,7 @@ final class BlockPageHouseholdLive(secret: String, routerRepo: RouterRepo)
               .as(fallback),
         {
           case Some(router) =>
-            outcome("token").as(Resolution.FromToken(router.householdId, router.dailyLimitsApply))
+            outcome("token").as(Resolution.FromToken(router.householdId, RouterVariant.of(router)))
           case None         =>
             outcome("unknown_router") *>
               ZIO

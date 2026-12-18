@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '@/api/client'
-import type { CreateRouterResponse, RouterSummary } from '@/types/api'
+import type { CreateRouterResponse, RouterSummary, UpdateRouterRequest } from '@/types/api'
 import { PageLoader } from './DashboardPage'
 import { useEscapeClose } from '@/hooks/useEscapeClose'
 import { EmptyState } from '@/components/EmptyState'
@@ -76,10 +76,11 @@ export function RoutersPage() {
     }
   }
 
-  // #3050: per-router switch for the profile daily time limit (off for e.g. a car router).
-  async function setDailyLimits(r: RouterSummary, apply: boolean) {
+  // #3050/#3064: per-router switches — the profile daily time limit (off for e.g. a car router)
+  // and whether devices with no profile may get online through it (on for a new router).
+  async function updateRouter(r: RouterSummary, req: UpdateRouterRequest) {
     try {
-      const updated = await api.routers.update(r.id, { dailyLimitsApply: apply })
+      const updated = await api.routers.update(r.id, req)
       setRouters(rs => rs.map(x => (x.id === updated.id ? updated : x)))
     } catch (e) {
       alert(e instanceof Error ? e.message : 'Failed to update router')
@@ -226,13 +227,29 @@ export function RoutersPage() {
                         type="checkbox"
                         data-testid="router-daily-limits"
                         checked={r.dailyLimitsApply}
-                        onChange={e => setDailyLimits(r, e.target.checked)}
+                        onChange={e => updateRouter(r, { dailyLimitsApply: e.target.checked })}
                         className="accent-brand-accent"
                       />
                       <span>
                         Daily time limits apply on this router
                         <span className="block text-brand-text-muted">
                           Turn off for a car router. Time used here still counts toward the daily total.
+                        </span>
+                      </span>
+                    </label>
+                    <label className="mt-2 flex items-center gap-2 text-xs text-brand-text">
+                      <input
+                        type="checkbox"
+                        data-testid="router-allow-unassigned"
+                        checked={r.allowUnassignedDevices}
+                        onChange={e => updateRouter(r, { allowUnassignedDevices: e.target.checked })}
+                        className="accent-brand-accent"
+                      />
+                      <span>
+                        Let devices with no profile online on this router
+                        <span className="block text-brand-text-muted">
+                          On for a new router while you set it up. Turns off by itself once every
+                          device seen here has a profile. Only matters if unknown devices are blocked.
                         </span>
                       </span>
                     </label>

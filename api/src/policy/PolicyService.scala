@@ -111,7 +111,7 @@ trait PolicyService {
       household: HouseholdId,
       mac: String,
       hostname: String,
-      dailyLimitsApply: Boolean,
+      variant: RouterVariant,
   ): Task[PolicyDecision]
 
   /** The wire verdict alone — the router-facing projection of [[decideDetailed]]. */
@@ -120,11 +120,11 @@ trait PolicyService {
       mac: String,
       hostname: String,
   ): Task[RouterDecisionResponse] =
-    decideDetailed(household, mac, hostname, dailyLimitsApply = true).map(_.response)
+    decideDetailed(household, mac, hostname, RouterVariant.Standard).map(_.response)
 
-  /** #3050: the router's own `/decision` verdict, honouring its `dailyLimitsApply`. */
+  /** #3050/#3064: the router's own `/decision` verdict, honouring its per-router settings. */
   final def decideFor(router: Router, mac: String, hostname: String): Task[RouterDecisionResponse] =
-    decideDetailed(router.householdId, mac, hostname, router.dailyLimitsApply).map(_.response)
+    decideDetailed(router.householdId, mac, hostname, RouterVariant.of(router)).map(_.response)
 
   // #2107: convenience overloads defaulting to `HouseholdId.Default` (the single backfill
   // household). These are for the paths with no router token / no household context yet — the
@@ -931,7 +931,9 @@ class PolicyServiceLive(
       //
       // #3050: everything from here to the snapshot is assembled once per router variant, from the
       // reads above, so the two variants differ ONLY in the daily-limit lane.
-      def assemble(dailyLimitsApply: Boolean): PolicySnapshot = {
+      // #3064: each daily-limit variant yields two snapshots — `Unmanaged` devices blocked, and
+      // allowed — sharing the same profile rules, so those differ ONLY in the device lane.
+      def assemble(dailyLimitsApply: Boolean): (PolicySnapshot, PolicySnapshot) = {
         val globalRulesResolved: BlockRules =
           globalProfileOpt.map(computeRulesFor(_, dailyLimitsApply)) match {
             case Some(r) =>
@@ -975,10 +977,12 @@ class PolicyServiceLive(
 
         // #961/#2847: a profileless device's inline rules (unmanaged or checked-out shared) come
         // from `effectiveDeviceRules`, the same function `decideDetailed` reads.
-        val devicePolicies: Map[MacAddress, DevicePolicy] = devices.iterator.map { d =>
-          val rules = PolicyService.effectiveDeviceRules(d, settings)
-          d.mac -> DevicePolicy(profileId = d.profileId, name = d.name, rules = rules)
-        }.toMap
+        // #3064: `allowUnassigned` is the router variant's `allowUnassignedDevices`.
+        def devicePoliciesFor(allowUnassigned: Boolean): Map[MacAddress, DevicePolicy] =
+          devices.iterator.map { d =>
+            val rules = PolicyService.effectiveDeviceRules(d, settings, allowUnassigned)
+            d.mac -> DevicePolicy(profileId = d.profileId, name = d.name, rules = rules)
+          }.toMap
 
         val catDomainsMap                               = catDomains.toMap
         val pBlocklistsAll: Map[BlocklistId, Blocklist] = cats.map { c =>
@@ -1016,45 +1020,56 @@ class PolicyServiceLive(
           blocklistIds = globalRulesResolved.blocklistIds.distinct,
         )
 
-        // #1784: scope `blocklists` to only those referenced by some profile (or by the global
-        // section / unmanaged-MAC rules). The router fetches and renders every id in this map, so
-        // shipping unreferenced lists is wasted work — on prod the difference is hundreds of
-        // thousands of directives vs hundreds (see #1412 investigation). Additive-safe on the wire:
-        // the agent already iterates whatever ids appear here.
-        // The per-device override lane (`devicePolicies → rules → blocklistIds`) is wired in for
-        // future-proofing — today the only writer of `DevicePolicy.rules` is the unmanaged-MAC path
-        // (above), which sets `blocklistIds = Nil`, so this branch currently contributes nothing.
-        val referencedBlocklistIds: Set[BlocklistId] =
-          (globalRules.blocklistIds.iterator ++
-            profilePolicies.valuesIterator.flatMap(_.rules.blocklistIds) ++
-            devicePolicies.valuesIterator.flatMap(_.rules.iterator.flatMap(_.blocklistIds))).toSet
-        val pBlocklists: Map[BlocklistId, Blocklist] =
-          pBlocklistsAll.view.filterKeys(referencedBlocklistIds).toMap
+        def finish(devicePolicies: Map[MacAddress, DevicePolicy]): PolicySnapshot = {
+          // #1784: scope `blocklists` to only those referenced by some profile (or by the global
+          // section / unmanaged-MAC rules). The router fetches and renders every id in this map, so
+          // shipping unreferenced lists is wasted work — on prod the difference is hundreds of
+          // thousands of directives vs hundreds (see #1412 investigation). Additive-safe on the wire:
+          // the agent already iterates whatever ids appear here.
+          // The per-device override lane (`devicePolicies → rules → blocklistIds`) is wired in for
+          // future-proofing — today the only writer of `DevicePolicy.rules` is the unmanaged-MAC path
+          // (above), which sets `blocklistIds = Nil`, so this branch currently contributes nothing.
+          val referencedBlocklistIds: Set[BlocklistId] =
+            (globalRules.blocklistIds.iterator ++
+              profilePolicies.valuesIterator.flatMap(_.rules.blocklistIds) ++
+              devicePolicies.valuesIterator.flatMap(_.rules.iterator.flatMap(_.blocklistIds))).toSet
+          val pBlocklists: Map[BlocklistId, Blocklist] =
+            pBlocklistsAll.view.filterKeys(referencedBlocklistIds).toMap
 
-        val core =
-          SnapshotCore(
-            globalRules,
-            devicePolicies,
-            profilePolicies,
-            pBlocklists,
-            settings.blockEncryptedDns,
+          val core =
+            SnapshotCore(
+              globalRules,
+              devicePolicies,
+              profilePolicies,
+              pBlocklists,
+              settings.blockEncryptedDns,
+            )
+          val etag = PolicyService.computeEtag(core)
+          val snap = PolicySnapshot(
+            etag = etag,
+            generatedAt = now.toString,
+            global = globalRules,
+            devices = devicePolicies,
+            profiles = profilePolicies,
+            blocklists = pBlocklists,
+            // #1912 / #1909: network-wide bypass-disable flag, straight from the
+            // household setting. Curated host/IP lists are baked in the agent.
+            blockEncryptedDns = settings.blockEncryptedDns,
           )
-        val etag = PolicyService.computeEtag(core)
-        val snap = PolicySnapshot(
-          etag = etag,
-          generatedAt = now.toString,
-          global = globalRules,
-          devices = devicePolicies,
-          profiles = profilePolicies,
-          blocklists = pBlocklists,
-          // #1912 / #1909: network-wide bypass-disable flag, straight from the
-          // household setting. Curated host/IP lists are baked in the agent.
-          blockEncryptedDns = settings.blockEncryptedDns,
-        )
-        snap
+          snap
+        }
+
+        (finish(devicePoliciesFor(false)), finish(devicePoliciesFor(true)))
       }
+      val (standard, allowingUnassigned)                                        = assemble(true)
+      val (withoutDailyLimits, withoutDailyLimitsAllowingUnassigned)            = assemble(false)
       (
-        PolicySnapshots(standard = assemble(true), withoutDailyLimits = assemble(false)),
+        PolicySnapshots(
+          standard = standard,
+          withoutDailyLimits = withoutDailyLimits,
+          allowingUnassigned = allowingUnassigned,
+          withoutDailyLimitsAllowingUnassigned = withoutDailyLimitsAllowingUnassigned,
+        ),
         profiles.count(_.defaultDeny),
       )
     }).flatMap { case (snaps, defaultDenyProfiles) =>
@@ -1150,8 +1165,9 @@ class PolicyServiceLive(
       household: HouseholdId,
       mac: String,
       hostname: String,
-      dailyLimitsApply: Boolean,
-  ): Task[PolicyDecision] =
+      variant: RouterVariant,
+  ): Task[PolicyDecision] = {
+    val dailyLimitsApply = variant.dailyLimitsApply
     for {
       // #2107: scope the settings + device lookup to the router's household. The device's
       // `profileId` (resolved below) is therefore already this household's profile, so the
@@ -1171,7 +1187,9 @@ class PolicyServiceLive(
           // #2847: the verdict comes from the snapshot's own `effectiveDeviceRules`, so this
           // reports `CheckedOut` / `Unmanaged` exactly when the router drops the MAC for that
           // reason. A MAC with no device row is not in the snapshot either, so it stays allowed.
-          val inline   = device.flatMap(PolicyService.effectiveDeviceRules(_, settings))
+          val inline   = device.flatMap(
+            PolicyService.effectiveDeviceRules(_, settings, variant.allowUnassignedDevices),
+          )
           val response = inline.filter(_.blocked) match {
             case Some(r) =>
               RouterDecisionResponse(
@@ -1367,6 +1385,7 @@ class PolicyServiceLive(
           } yield PolicyDecision(res, pOpt, state, budgetOf(res, state))
       }
     } yield result
+  }
 
   /**
    * #2933 (design §8): the budget behind an `app_time_limit` verdict, looked up by the verdict's
@@ -1506,17 +1525,22 @@ object PolicyService {
    *   - shared, no holder: blocked as `CheckedOut`, whatever the unmanaged-device policy is
    *     (docs/design/shared-devices.md §7.1). A shared device with a holder has `profileId` set and
    *     takes the holder's rules unchanged.
-   *   - not shared, no profile, policy "block": blocked as `Unmanaged`.
+   *   - not shared, no profile, policy "block": blocked as `Unmanaged` — unless `allowUnassigned`
+   *     (#3064: the router variant's `allowUnassignedDevices`, set on a newly enrolled router).
    *   - otherwise `None`.
    *
    * No hosts are carved out here. The UI / block-page / infra hosts live in `global.extraAllowed`
    * (#1318/#1321), which the router applies ahead of every drop, so the block page and the SPA
    * still load. The router enforces both shapes through its existing per-MAC override path.
    */
-  def effectiveDeviceRules(device: Device, settings: HouseholdSettings): Option[BlockRules] =
+  def effectiveDeviceRules(
+      device: Device,
+      settings: HouseholdSettings,
+      allowUnassigned: Boolean,
+  ): Option[BlockRules] =
     if device.profileId.nonEmpty then None
     else if device.shared then Some(wholeMacBlock(MacBlockReason.CheckedOut))
-    else if settings.unmanagedMacPolicy.policy == "block" then
+    else if settings.unmanagedMacPolicy.policy == "block" && !allowUnassigned then
       Some(wholeMacBlock(MacBlockReason.Unmanaged))
     else None
 

@@ -587,21 +587,25 @@ object MultiTenantScopedReadGuardSpec extends ZIOSpecDefault {
     "AlertRepo.findRecentAccessRequest"            -> Scoped,
 
     // ── router plane — a router belongs to exactly one household (#2106) ────────────────────────
-    "RouterRepo.findById"                   -> SurrogateId(
+    "RouterRepo.findById"                        -> SurrogateId(
       "routers.id; the household comes from routers.household_id",
     ),
     // #3050: a Boolean probe ("did a row in THIS household change?") — takes the household.
-    "RouterRepo.setDailyLimitsApply"        -> Scoped,
+    "RouterRepo.setDailyLimitsApply"             -> Scoped,
     // #3062: same Boolean-probe shape — takes the household.
-    "RouterRepo.rename"                     -> Scoped,
-    "RouterRepo.findByTokenHash"            -> TenancyKey(
+    "RouterRepo.rename"                          -> Scoped,
+    // #3064: the same Boolean probe shape — takes the household.
+    "RouterRepo.setAllowUnassignedDevices"       -> Scoped,
+    "RouterRepo.closeSettledUnassignedAllowance" -> Scoped,
+    "DeviceRepo.lastRouterOf"                    -> Scoped,
+    "RouterRepo.findByTokenHash"                 -> TenancyKey(
       "the router bearer-token hash; this read is HOW the router plane learns its household " +
         "(routers.household_id), so it cannot be scoped by one (#2106). Uniqueness here rests on " +
         "token ENTROPY, not on a constraint — V2 gives token_hash only a non-unique partial index " +
         "— but the impl reads with Doobie .option, which RAISES on a second row rather than " +
         "silently picking a household",
     ),
-    "RouterRepo.findByEnrollmentTokenHash"  -> TenancyKey(
+    "RouterRepo.findByEnrollmentTokenHash"       -> TenancyKey(
       "the single-use enrollment token hash, presented before the router has any identity; the " +
         "row it resolves is what binds the router to its household (#2106). Same caveat as " +
         "findByTokenHash: entropy plus a raising .option, not a UNIQUE constraint",
@@ -609,7 +613,7 @@ object MultiTenantScopedReadGuardSpec extends ZIOSpecDefault {
     // SurrogateId, not TenancyKey: routers.id keys it, and destIp/since are filter dimensions, so
     // the CHECKED verdict applies (B3 re-derives eligibility from the parameter types). The two
     // free-text verdicts are the ones B3 cannot police, so they should hold fewer reads, not more.
-    "ConnectionEventRepo.findRecentFqdnFor" -> SurrogateId(
+    "ConnectionEventRepo.findRecentFqdnFor"      -> SurrogateId(
       "keyed on routers.id, and a router belongs to exactly one household (#2106); destIp and " +
         "since only narrow the row set further",
     ),

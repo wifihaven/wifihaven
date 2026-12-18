@@ -228,6 +228,8 @@ object HttpRoutes {
           sharedDevRepo,
           timeStatus,
           clock,
+          routerRepo,
+          wsRegistry,
         )
 
       val statsRoutes: Routes[Any, Response] =
@@ -393,12 +395,18 @@ object HttpRoutes {
       sharedDeviceRepo: SharedDeviceRepo,
       timeStatus: wifihaven.api.policy.TimeStatusService,
       clock: Clock,
+      routerRepo: RouterRepo,
+      wsRegistry: RouterWsRegistry,
   ): Routes[Any, Response] = {
     // #2848: a device write can move a device in or out of sharing, and a check-in/out moves
     // `devices.profile_id`: invalidate the snapshot and nudge both the Devices page and the
     // household's `sharedDevices` subscribers.
     val deviceChanged: wifihaven.shared.types.HouseholdId => UIO[Unit] = hh =>
       policy.invalidate(hh) <* spaEventBus.deviceHolderChanged(hh)
+    // #3064: once every device seen on a new router is assigned, end that router's allowance for
+    // devices with no profile.
+    val assignmentChanged                                              =
+      UnassignedDevicesAllowance.settle(routerRepo, deviceRepo, policy, wsRegistry)
     VersionRoutes.routes(wifihaven.api.BuildInfo.fromEnv) ++
       AuthRoutes.routes(auth, userRepo, upRepo, loginRateLimiter) ++
       // #2308: forgot-password request (public) + token consume / reset (public). Both rate-
@@ -442,7 +450,14 @@ object HttpRoutes {
       // flag is a behavioral setting on household_settings; a toggle busts the computed-snapshot
       // cache so the permissive/enforcing flip reaches connected ws routers and the next REST poll.
       HouseholdEnforcementRoutes.routes(auth, hsRepo, policy.invalidate) ++
-      DeviceRoutes.routes(auth, deviceRepo, upRepo, profileRepo, deviceChanged) ++
+      DeviceRoutes.routes(
+        auth,
+        deviceRepo,
+        upRepo,
+        profileRepo,
+        deviceChanged,
+        assignmentChanged,
+      ) ++
       SharedDeviceRoutes.routes(
         auth,
         deviceRepo,

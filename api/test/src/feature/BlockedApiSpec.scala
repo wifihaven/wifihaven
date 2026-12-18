@@ -225,7 +225,7 @@ object BlockedApiSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres &
             household: HouseholdId,
             mac: String,
             hostname: String,
-            dailyLimitsApply: Boolean,
+            variant: RouterVariant,
         ): Task[PolicyDecision] =
           ZIO.succeed(
             PolicyDecision(
@@ -276,7 +276,7 @@ object BlockedApiSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres &
             household: HouseholdId,
             mac: String,
             hostname: String,
-            dailyLimitsApply: Boolean,
+            variant: RouterVariant,
         ): Task[PolicyDecision] =
           ZIO.succeed(
             PolicyDecision(

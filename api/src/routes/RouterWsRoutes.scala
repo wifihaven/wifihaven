@@ -3,7 +3,7 @@ package wifihaven.api.routes
 import wifihaven.api.db.RouterRepo
 import wifihaven.api.metrics.{AppMetrics, RouterMetricsService}
 import wifihaven.api.observability.LogContext
-import wifihaven.api.policy.{HouseholdScoped, PolicyService}
+import wifihaven.api.policy.{HouseholdScoped, PolicyService, RouterVariant}
 import wifihaven.shared.{Router, RouterMetricsBatch}
 import zio.*
 import zio.http.*
@@ -87,7 +87,12 @@ object RouterWsRoutes {
               // has policy immediately (design §6.1). A snapshot-build failure must not tear the
               // socket down — log and carry on; the router still gets the next push-on-change and can
               // fall back to the REST poll.
-              registry.register(router.id, router.householdId, channel, router.dailyLimitsApply) *>
+              registry.register(
+                router.id,
+                router.householdId,
+                channel,
+                RouterVariant.of(router),
+              ) *>
                 // #3050: re-read the flag AFTER registering. A PATCH that landed between this
                 // router's auth read and its register updated the registry before this entry
                 // existed, so without the re-read it would keep the stale variant until reconnect.
@@ -96,9 +101,7 @@ object RouterWsRoutes {
                 routerRepo
                   .findById(router.id)
                   .flatMap(r =>
-                    ZIO.foreachDiscard(r)(r =>
-                      registry.setDailyLimitsApply(r.id, r.dailyLimitsApply),
-                    ),
+                    ZIO.foreachDiscard(r)(r => registry.setVariant(r.id, RouterVariant.of(r))),
                   )
                   .catchAllCause(c =>
                     ZIO.logWarningCause(s"router ws: flag re-read failed router=${router.id}", c),
