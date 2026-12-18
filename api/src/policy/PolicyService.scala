@@ -398,6 +398,39 @@ class PolicyServiceLive(
   private def versionOf(household: HouseholdId): Long =
     mutationVersions.get.getOrElse(household, 0L)
 
+  // #3070: each category's content version, stamped with the `blocklistRepo.contentGeneration` read
+  // BEFORE the catalog was. The catalog is global and changes only when `blocklist_domains` is
+  // written, but every build used to re-read every domain of every category (and sort and hash each
+  // list twice) just to produce these versions: over half of a staging build.
+  private val catalogVersions
+      : AtomicReference[Option[(Long, List[(BlocklistId, BlocklistVersion)])]] =
+    new AtomicReference(None)
+
+  // Serve the cached versions while the generation still equals their stamp; otherwise re-read and
+  // install under the generation read before the re-read. A write that commits during the re-read
+  // bumps the generation past that stamp, so the next call re-reads again instead of keeping a
+  // version computed from the old rows. Two concurrent re-reads may both install; whichever lands
+  // last is at worst stale-stamped and re-read on the next call — never served as current.
+  private def blocklistCatalog: Task[List[(BlocklistId, BlocklistVersion)]] =
+    blocklistRepo.contentGeneration.flatMap { gen =>
+      catalogVersions.get match {
+        case Some((stamp, versions)) if stamp == gen => ZIO.succeed(versions)
+        case _                                       =>
+          for {
+            cats     <- blocklistRepo.listCategories
+            versions <- ZIO.foreach(cats)(c =>
+              blocklistRepo
+                .loadCategory(c)
+                .map(ds =>
+                  c -> BlocklistVersion
+                    .unsafe(PolicyService.blocklistContentVersion(ds.map(_.value))),
+                ),
+            )
+            _        <- ZIO.succeed(catalogVersions.set(Some(gen -> versions)))
+          } yield versions
+      }
+    }
+
   // CAS loop rather than a per-household AtomicLong so the map itself never needs locking — the
   // same shape as `installSnapshot` / `swapPublishedEtag`.
   private def bumpVersion(household: HouseholdId): Unit = {
@@ -852,8 +885,8 @@ class PolicyServiceLive(
       globalProfileOpt = allProfiles.find(_.isGlobal)
       profiles         = allProfiles.filterNot(_.isGlobal)
       devices            <- deviceRepo.listAllForHousehold(household)
-      cats               <- blocklistRepo.listCategories
-      catDomains         <- ZIO.foreach(cats)(c => blocklistRepo.loadCategory(c).map(c -> _))
+      // #3070: the catalog's per-list versions, re-read only after a write to it.
+      catalog            <- blocklistCatalog
       // #1630: every profile's per-app assignments — across all modes — as (assignment × host)
       // rows. Replaces the prior `apps + appHostsRaw + appAssigns` fan-out: that path went
       // through `appRepo.listAssignmentsForProfile` (all modes) AND `appTimeLimitRepo` (filtered
@@ -984,10 +1017,7 @@ class PolicyServiceLive(
             d.mac -> DevicePolicy(profileId = d.profileId, name = d.name, rules = rules)
           }.toMap
 
-        val catDomainsMap                               = catDomains.toMap
-        val pBlocklistsAll: Map[BlocklistId, Blocklist] = cats.map { c =>
-          val domains = catDomainsMap.getOrElse(c, Set.empty[Hostname]).map(_.value)
-          val version = BlocklistVersion.unsafe(PolicyService.blocklistContentVersion(domains))
+        val pBlocklistsAll: Map[BlocklistId, Blocklist] = catalog.map { (c, version) =>
           c -> Blocklist(
             version = version,
             url = BlocklistUrl.unsafe(s"/api/blocklists/${c.value}"),

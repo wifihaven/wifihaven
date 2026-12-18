@@ -31,7 +31,8 @@ object PolicySnapshotBlocklistCatalogSpec
   /**
    * Delegates every call to the real repo (embedded Postgres, nothing stubbed) and counts the reads
    * that load the catalog. `onLoad` runs after a real `loadCategory` returns, so a test can hold a
-   * build at the point where it has read the old rows.
+   * build at the point where it has read the old rows. `contentGeneration` is the real repo's, so a
+   * write made straight through `underlying` is seen exactly as in production.
    */
   final class CountingBlocklistRepo(
       underlying: BlocklistRepo,
@@ -49,6 +50,7 @@ object PolicySnapshotBlocklistCatalogSpec
       ZIO.succeed(reads.incrementAndGet()) *> underlying.loadCategory(cat).zipLeft(onLoad(cat))
     def deleteHosts(cat: BlocklistId, hosts: List[Hostname]) = underlying.deleteHosts(cat, hosts)
     def loadAll                                              = underlying.loadAll
+    def contentGeneration                                    = underlying.contentGeneration
     def categoriesForDomains(domains: List[String]) = underlying.categoriesForDomains(domains)
     def upsertMeta(
         id: BlocklistId,
