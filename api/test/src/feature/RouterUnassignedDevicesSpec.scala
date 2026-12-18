@@ -15,6 +15,7 @@ import zio.{Clock as _, *}
 import zio.interop.catz.*
 import zio.http.*
 import zio.json.*
+import zio.json.ast.Json
 import zio.test.*
 
 import java.time.ZoneOffset
@@ -185,6 +186,126 @@ object RouterUnassignedDevicesSpec
   private def assign(mac: MacAddress, pid: ProfileId) =
     patchDevice(mac, s"""{"profileId":${pid.value}}""")
 
+  /**
+   * #3067: a write that ends a connected router's allowance must answer without waiting for that
+   * router's push. The push builds a snapshot, and on a loaded API a build can take longer than the
+   * client will wait (staging: many builds over 10s during Gate 3b, a saturated 8-connection pool);
+   * when the client gives up, zio-http interrupts the handler, so the push is lost as well.
+   *
+   * Production wiring throughout: a real server, the ski router connected over the real ws
+   * endpoint, the computed-snapshot cache on with the registry as its publisher, `DeviceRoutes`
+   * given `policy.invalidate` and `UnassignedDevicesAllowance.settle` over that same registry, and
+   * `AdminRouterSettingsRoutes` over it too, as `HttpRoutes` wires them. Only the build's duration
+   * is staged: once the router has its first policy, every build waits on `release` (through
+   * `billingStatusOf`, the build's first read) until the write has answered or `deadline` passed.
+   *
+   * Returns whether the write answered (and with what) within `deadline`, the policy frames the ski
+   * router held before the write, and its frames once one shows `homeOnly` blocked as `Unmanaged`
+   * (the closed variant) or 10s after the build was released.
+   */
+  private def writeWhileSkiConnected(
+      write: (Routes[Any, Response], String) => Task[Response],
+      deadline: Duration,
+  ) =
+    (for {
+      auth    <- makeAuth
+      login   <- auth.login("admin", "changeme")
+      dr      <- ZIO.service[DeviceRepo]
+      upr     <- ZIO.service[UserProfileRepo]
+      pr      <- ZIO.service[ProfileRepo]
+      rr      <- ZIO.service[RouterRepo]
+      tRepo   <- ZIO.service[TrafficReportRepo]
+      tu      <- ZIO.service[TimeUsageRepo]
+      cRepo   <- ZIO.service[ConnectionEventRepo]
+      aRepo   <- ZIO.service[AlertRepo]
+      hsr     <- ZIO.service[HouseholdSettingsRepo]
+      tlr     <- ZIO.service[TimeLimitRepo]
+      atlr    <- ZIO.service[AppTimeLimitRepo]
+      blr     <- ZIO.service[BlocklistRepo]
+      er      <- ZIO.service[TimeExtensionRepo]
+      ar      <- ZIO.service[AppRepo]
+      clock   <- ZIO.service[Clock]
+      held    <- Ref.make(false)
+      release <- Promise.make[Nothing, Unit]
+      ps = PolicyServiceLive(
+        pr,
+        hsr,
+        tlr,
+        atlr,
+        dr,
+        blr,
+        tRepo,
+        er,
+        ar,
+        clock,
+        cacheEnabled = true,
+        billingStatusOf = _ => ZIO.whenZIO(held.get)(release.await).as(Some("active")),
+      )
+      reg     <- RouterWsRegistry.make(rr.touchEtag)
+      _       <- ps.setPublisher(new PolicySnapshotPublisher {
+        def publish(scoped: HouseholdScoped[PolicySnapshots]): UIO[Unit] = reg.publishPolicy(scoped)
+        def targetHouseholds: UIO[Set[HouseholdId]]                      = reg.targetHouseholds
+      })
+      metrics <- wifihaven.api.metrics.RouterMetricsService.make(rr)
+      ingest = new RouterIngestService(rr, tRepo, tu, dr, cRepo, aRepo, hsr)
+      ws     = RouterWsRoutes.routes(RouterAuthLive(rr), reg, ingest, metrics, rr, ps)
+      writes = DeviceRoutes.routes(
+        auth,
+        dr,
+        upr,
+        pr,
+        ps.invalidate,
+        UnassignedDevicesAllowance.settle(rr, dr, ps, reg),
+      ) ++ AdminRouterSettingsRoutes.routes(auth, rr, ps, reg)
+      port   <- Server.install(ws)
+      frames <- Ref.make(Chunk.empty[String])
+      first  <- Promise.make[Nothing, Unit]
+      router = Handler.webSocket { channel =>
+        channel.receiveAll {
+          case ChannelEvent.Read(WebSocketFrame.Text(t)) if t.contains("\"op\":\"policy\"") =>
+            frames.update(_ :+ t) *> first.succeed(()).unit
+          case _                                                                            =>
+            ZIO.unit
+        }
+      }
+      out <- ZIO.scoped {
+        for {
+          _        <- router
+            .connect(
+              s"ws://localhost:$port/api/router/ws",
+              Headers(Header.Authorization.Bearer("rt_ski")),
+            )
+            .forkScoped
+          _        <- first.await.timeoutFail(new RuntimeException("ski router never connected"))(
+            30.seconds,
+          )
+          before   <- frames.get
+          _        <- held.set(true)
+          answered <- write(writes, login.token.value).timeout(deadline)
+          _        <- held.set(false) *> release.succeed(())
+          after    <- (ZIO.sleep(50.millis) *> frames.get)
+            .repeatUntil(_.lastOption.exists(blocksHomeOnly))
+            .timeout(10.seconds)
+            .zipRight(frames.get)
+        } yield (answered, before, after)
+      }
+    } yield out).provideSome[Clock & TestDatabase.AllRepos](
+      Server.defaultWithPort(0),
+      Client.default,
+    )
+
+  /** The snapshot a `{op:"policy", payload}` frame carries. */
+  private def payloadOf(frame: String): Option[PolicySnapshot] =
+    frame
+      .fromJson[Json.Obj]
+      .toOption
+      .flatMap(_.get("payload"))
+      .flatMap(_.as[PolicySnapshot].toOption)
+
+  /** The home router's unassigned phone is blocked in this frame: its router's allowance is off. */
+  private def blocksHomeOnly(frame: String): Boolean =
+    payloadOf(frame).exists(reasonOf(_, homeOnly).contains(MacBlockReason.Unmanaged))
+
   /** Assign directly in the repo, bypassing the route and its settle hook. */
   private def assignQuietly(mac: MacAddress, pid: ProfileId) =
     ZIO.serviceWithZIO[DeviceRepo] { dr =>
@@ -302,6 +423,102 @@ object RouterUnassignedDevicesSpec
         reasonOf(skiSnap, MacAddress.unsafe("aa:bb:cc:30:64:09")).contains(MacBlockReason.Unmanaged),
       )
     },
+    test("#3067: PUT /api/devices answers without waiting for the router's push") {
+      for {
+        _        <- cleanDb
+        (_, ski) <- seedHouse
+        pr       <- ZIO.service[ProfileRepo]
+        kid      <- TestLayers.seedKidsProfile(pr)
+        // the TV is already assigned, so assigning the laptop ends the ski router's allowance
+        _        <- assignQuietly(tv, kid)
+        result   <- writeWhileSkiConnected(
+          (routes, token) =>
+            routes.runZIO(
+              Request
+                .put(
+                  URL.decode("/api/devices").toOption.get,
+                  Body.fromString(
+                    s"""{"mac":"${laptop.value}","name":"laptop","profileId":${kid.value}}""",
+                  ),
+                )
+                .addHeader(Header.Authorization.Bearer(token)),
+            ),
+          deadline = 5.seconds,
+        )
+        (answered, before, after) = result
+        on <- allowance(ski)
+      } yield assertTrue(
+        answered.exists(_.status == Status.Ok),
+        // the allowance is off when the write answers
+        !on,
+        before.lastOption.exists(f => !blocksHomeOnly(f)),
+        // and the router is still pushed its new variant
+        after.lastOption.exists(blocksHomeOnly),
+      )
+    } @@ TestAspect.withLiveClock @@ TestAspect.timeout(90.seconds),
+    test("#3067: PATCH /api/devices/{mac} answers without waiting for the router's push") {
+      for {
+        _        <- cleanDb
+        (_, ski) <- seedHouse
+        pr       <- ZIO.service[ProfileRepo]
+        kid      <- TestLayers.seedKidsProfile(pr)
+        _        <- assignQuietly(tv, kid)
+        result   <- writeWhileSkiConnected(
+          (routes, token) =>
+            routes.runZIO(
+              Request
+                .patch(
+                  URL.decode(s"/api/devices/${laptop.value}").toOption.get,
+                  Body.fromString(s"""{"profileId":${kid.value}}"""),
+                )
+                .addHeader(Header.Authorization.Bearer(token)),
+            ),
+          deadline = 5.seconds,
+        )
+        (answered, before, after) = result
+        on <- allowance(ski)
+      } yield assertTrue(
+        answered.exists(_.status == Status.Ok),
+        !on,
+        before.lastOption.exists(f => !blocksHomeOnly(f)),
+        after.lastOption.exists(blocksHomeOnly),
+      )
+    } @@ TestAspect.withLiveClock @@ TestAspect.timeout(90.seconds),
+    test("#3067: PATCH /api/admin/routers/{id} answers without waiting for the router's push") {
+      for {
+        _        <- cleanDb
+        (_, ski) <- seedHouse
+        result   <- writeWhileSkiConnected(
+          (routes, token) =>
+            // Any policy edit just before the toggle (here a rename) leaves the cached snapshot
+            // stale, so the toggle's push has to build one.
+            routes.runZIO(
+              Request
+                .patch(
+                  URL.decode(s"/api/devices/${laptop.value}").toOption.get,
+                  Body.fromString("""{"name":"dad-laptop"}"""),
+                )
+                .addHeader(Header.Authorization.Bearer(token)),
+            ) *>
+              routes.runZIO(
+                Request
+                  .patch(
+                    URL.decode(s"/api/admin/routers/${ski.value}").toOption.get,
+                    Body.fromString("""{"allowUnassignedDevices":false}"""),
+                  )
+                  .addHeader(Header.Authorization.Bearer(token)),
+              ),
+          deadline = 5.seconds,
+        )
+        (answered, before, after) = result
+        on <- allowance(ski)
+      } yield assertTrue(
+        answered.exists(_.status == Status.Ok),
+        !on,
+        before.lastOption.exists(f => !blocksHomeOnly(f)),
+        after.lastOption.exists(blocksHomeOnly),
+      )
+    } @@ TestAspect.withLiveClock @@ TestAspect.timeout(90.seconds),
     test("assigning a device seen on another router, or renaming one, leaves the allowance on") {
       for {
         _    <- cleanDb
