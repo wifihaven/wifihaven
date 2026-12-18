@@ -199,12 +199,15 @@ object RouterUnassignedDevicesSpec
    * is staged: once the router has its first policy, every build waits on `release` (through
    * `billingStatusOf`, the build's first read) until the write has answered or `deadline` passed.
    *
-   * Returns whether the write answered (and with what) within `deadline`, the policy frames the ski
-   * router held before the write, and its frames once one shows `homeOnly` blocked as `Unmanaged`
-   * (the closed variant) or 10s after the build was released.
+   * `write` gets `send`, an admin token, and the policy service (to mark the cache stale). `send`
+   * makes a real HTTP request to that server, so each write runs on its own request fiber, which
+   * ends when it answers: work the handler forks without detaching from it is interrupted then, as
+   * in production. Returns whether the write answered (and with what) within `deadline`, the policy
+   * frames the ski router held before the write, and its frames once one shows `homeOnly` blocked
+   * as `Unmanaged` (the closed variant) or 10s after the build was released.
    */
   private def writeWhileSkiConnected(
-      write: (Routes[Any, Response], String) => Task[Response],
+      write: (Request => Task[Response], String, PolicyService) => Task[Response],
       deadline: Duration,
   ) =
     (for {
@@ -257,36 +260,46 @@ object RouterUnassignedDevicesSpec
         ps.invalidate,
         UnassignedDevicesAllowance.settle(rr, dr, ps, reg),
       ) ++ AdminRouterSettingsRoutes.routes(auth, rr, ps, reg)
-      port   <- Server.install(ws)
+      port   <- Server.install(ws ++ writes)
+      client <- ZIO.service[Client]
       frames <- Ref.make(Chunk.empty[String])
       first  <- Promise.make[Nothing, Unit]
+      closed <- Promise.make[Nothing, Unit]
       router = Handler.webSocket { channel =>
         channel.receiveAll {
           case ChannelEvent.Read(WebSocketFrame.Text(t)) if t.contains("\"op\":\"policy\"") =>
-            frames.update(_ :+ t) *> first.succeed(()).unit
+            frames.update(_ :+ t) *> first.succeed(()) *>
+              ZIO.when(blocksHomeOnly(t))(closed.succeed(())).unit
           case _                                                                            =>
             ZIO.unit
         }
       }
       out <- ZIO.scoped {
         for {
-          _        <- router
+          _      <- router
             .connect(
               s"ws://localhost:$port/api/router/ws",
               Headers(Header.Authorization.Bearer("rt_ski")),
             )
             .forkScoped
-          _        <- first.await.timeoutFail(new RuntimeException("ski router never connected"))(
+          _      <- first.await.timeoutFail(new RuntimeException("ski router never connected"))(
             30.seconds,
           )
-          before   <- frames.get
-          _        <- held.set(true)
-          answered <- write(writes, login.token.value).timeout(deadline)
+          // One reconcile pass, as the ticker has long since made on a running server: it records
+          // what the household was last published as, so a later reconcile whose snapshot did not
+          // move publishes nothing. Without it the first reconcile always publishes.
+          _      <- ps.reevaluate
+          before <- frames.get
+          _      <- held.set(true)
+          send = (r: Request) =>
+            ZIO.scoped(
+              client.request(
+                r.copy(url = URL.decode(s"http://localhost:$port${r.url.encode}").toOption.get),
+              ),
+            )
+          answered <- write(send, login.token.value, ps).timeout(deadline)
           _        <- held.set(false) *> release.succeed(())
-          after    <- (ZIO.sleep(50.millis) *> frames.get)
-            .repeatUntil(_.lastOption.exists(blocksHomeOnly))
-            .timeout(10.seconds)
-            .zipRight(frames.get)
+          after    <- closed.await.timeout(10.seconds) *> frames.get
         } yield (answered, before, after)
       }
     } yield out).provideSome[Clock & TestDatabase.AllRepos](
@@ -432,8 +445,8 @@ object RouterUnassignedDevicesSpec
         // the TV is already assigned, so assigning the laptop ends the ski router's allowance
         _        <- assignQuietly(tv, kid)
         result   <- writeWhileSkiConnected(
-          (routes, token) =>
-            routes.runZIO(
+          (send, token, ps) =>
+            send(
               Request
                 .put(
                   URL.decode("/api/devices").toOption.get,
@@ -443,7 +456,7 @@ object RouterUnassignedDevicesSpec
                 )
                 .addHeader(Header.Authorization.Bearer(token)),
             ),
-          deadline = 5.seconds,
+          deadline = 20.seconds,
         )
         (answered, before, after) = result
         on <- allowance(ski)
@@ -464,8 +477,8 @@ object RouterUnassignedDevicesSpec
         kid      <- TestLayers.seedKidsProfile(pr)
         _        <- assignQuietly(tv, kid)
         result   <- writeWhileSkiConnected(
-          (routes, token) =>
-            routes.runZIO(
+          (send, token, ps) =>
+            send(
               Request
                 .patch(
                   URL.decode(s"/api/devices/${laptop.value}").toOption.get,
@@ -473,7 +486,7 @@ object RouterUnassignedDevicesSpec
                 )
                 .addHeader(Header.Authorization.Bearer(token)),
             ),
-          deadline = 5.seconds,
+          deadline = 20.seconds,
         )
         (answered, before, after) = result
         on <- allowance(ski)
@@ -489,18 +502,13 @@ object RouterUnassignedDevicesSpec
         _        <- cleanDb
         (_, ski) <- seedHouse
         result   <- writeWhileSkiConnected(
-          (routes, token) =>
-            // Any policy edit just before the toggle (here a rename) leaves the cached snapshot
-            // stale, so the toggle's push has to build one.
-            routes.runZIO(
-              Request
-                .patch(
-                  URL.decode(s"/api/devices/${laptop.value}").toOption.get,
-                  Body.fromString("""{"name":"dad-laptop"}"""),
-                )
-                .addHeader(Header.Authorization.Bearer(token)),
-            ) *>
-              routes.runZIO(
+          (send, token, ps) =>
+            // Any policy edit just before the toggle leaves the cached snapshot stale, so the
+            // toggle's push has to build one. Mark it stale without changing any data: the
+            // snapshot's ETag does not move, so nothing but the toggle's own push can send the
+            // router its closed variant, and a lost push fails this test.
+            ps.invalidate(HouseholdId.Default) *>
+              send(
                 Request
                   .patch(
                     URL.decode(s"/api/admin/routers/${ski.value}").toOption.get,
@@ -508,7 +516,7 @@ object RouterUnassignedDevicesSpec
                   )
                   .addHeader(Header.Authorization.Bearer(token)),
               ),
-          deadline = 5.seconds,
+          deadline = 20.seconds,
         )
         (answered, before, after) = result
         on <- allowance(ski)
