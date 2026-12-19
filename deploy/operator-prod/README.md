@@ -13,7 +13,7 @@ Prod (`api.wifihaven.net`) moves off Render onto the operator's server
 | cloudflared (SSH) | host systemd | Connector for `home-ssh`. |
 | Alloy | `docker-compose.operator-prod.yml` | Ships the API's metrics (and the backup metrics) to Grafana Cloud with `env=$WIFIHAVEN_METRICS_ENV_LABEL`. |
 | `backup.sh` + `wifihaven-backup.timer` | this dir | Nightly `pg_dump` to the R2 bucket in `infra/cloudflare/backups.tf`; restore check on Sundays. Alerts W21 (backup) and W22 (restore check) if either goes stale. `update.sh` does not refresh these, so re-download them after a change on `main`. |
-| External uptime check | `infra/grafana/synthetic-monitoring.tf` | Grafana probes hit `api.wifihaven.net/api/health` from outside the box; alert C8 pages. |
+| External uptime check | `infra/grafana/synthetic-monitoring.tf` | Grafana probes hit `api.wifihaven.net/api/health` from outside the box; alert C9 pages. |
 | CD prod job | `master-api-ui.yml` `deploy-prod` | Follows `api_prod_origin`, then waits for `/api/version` to serve the merged sha. |
 
 The API tunnel's connector runs **in the compose stack**, so it ships and
@@ -278,7 +278,7 @@ says how to confirm it.
 | Backups land in R2 | `rclone lsf r2:wifihaven-prod-backups/daily/` shows a dump from last night; the "Prod backup age" panel shows it once `env` is `prod`. |
 | A restore has been tested | `./backup.sh --restore-check` succeeded on this box (log line `restore check ok`). |
 | Alloy ships metrics | `http_requests_total{env="home"}` has data in Grafana. |
-| External uptime check is live | Grafana → Synthetics shows `wifihaven-prod-api-health` passing (still against Render), and alert C8 exists and is OK. |
+| External uptime check is live | Grafana → Synthetics shows `wifihaven-prod-api-health` passing (still against Render), and alert C9 exists and is OK. |
 | CD confirms the served sha | The last `Master API/UI CD` run's `Deploy production` job ended with "Production is serving the just-deployed build". |
 | Router + webhooks through the tunnel | ws push/apply from the test router on `api-home`, a Stripe test webhook, and the client-IP check above. |
 | API tunnel token matches Terraform ([#3042](https://github.com/wifihaven/wifihaven/issues/3042)) | Once `wifihaven-home` is running in the stack: run Master Cloudflare CD by hand with `replace_targets` = `random_id.home_tunnel_secret`, put the new `terraform output -raw home_tunnel_token` in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`, recreate the connector with `./start.sh cloudflared` (`docker compose restart` would keep the old token), and `api-home.wifihaven.net/api/health` answers. (The Dec 2026 token was refreshed in the dash after it leaked, so Terraform's copy is stale until this runs.) |
@@ -297,7 +297,7 @@ says how to confirm it.
    merge. CI's apply repoints `api.wifihaven.net` at the tunnel (proxied), and
    from the next merge on CD's `Deploy production` job skips the Render hook and
    waits for this box to pick up `:latest`.
-4. Run `./backup.sh` once by hand and watch the C8 probe and dashboards.
+4. Run `./backup.sh` once by hand and watch the C9 probe and dashboards.
 5. Keep the Render DB for a week as a fallback. Rollback is setting
    `api_prod_origin = "render"` and restarting the Render service; writes made
    since cutover stay in the home DB unless you dump them back.

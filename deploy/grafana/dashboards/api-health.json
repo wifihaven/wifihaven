@@ -303,7 +303,7 @@
     {
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "title": "External /api/health probe success (prod)",
-      "description": "probe_success from Grafana Synthetic Monitoring public probes hitting https://api.wifihaven.net/api/health every 2 min (#3024, infra/grafana/synthetic-monitoring.tf). 1 = 200 with \"db\":\"ok\". Measured from outside the operator's server, so it still reports when the box or Alloy is down. Feeds critical alert C8. Prod-only: ignores the $env selector.",
+      "description": "probe_success from Grafana Synthetic Monitoring public probes hitting https://api.wifihaven.net/api/health every 2 min (#3024, infra/grafana/synthetic-monitoring.tf). 1 = 200 with \"db\":\"ok\". Measured from outside the operator's server, so it still reports when the box or Alloy is down. Feeds critical alert C9. Prod-only: ignores the $env selector.",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
       "id": 9,

@@ -172,7 +172,7 @@ gh secret set GRAFANA_SM_ACCESS_TOKEN -R wifihaven/wifihaven --body '<Synthetic 
 | `GRAFANA_AUTH` | Grafana service-account token with dashboard (and alert) write scope. |
 | `TF_STATE_R2_ACCESS_KEY_ID` / `TF_STATE_R2_SECRET_ACCESS_KEY` | State backend auth: the R2 token scoped to `wifihaven-tfstate` (shared with `infra/cloudflare`). Once the Grafana secrets are set, missing ones **fail** the deploy. |
 | `GRAFANA_OPERATOR_EMAIL` | Address every alert contact point delivers to (#1403). Fed as `TF_VAR_operator_email`; never committed. |
-| `GRAFANA_SM_URL` / `GRAFANA_SM_ACCESS_TOKEN` | Synthetic Monitoring API for the external prod `/api/health` check behind alert C8 (#3024, `synthetic-monitoring.tf`). From Grafana Cloud → Testing & synthetics → Synthetics → Config. Once `GRAFANA_URL`, `GRAFANA_AUTH` and `GRAFANA_OPERATOR_EMAIL` are set, missing SM secrets **fail** the deploy rather than skip it. |
+| `GRAFANA_SM_URL` / `GRAFANA_SM_ACCESS_TOKEN` | Synthetic Monitoring API for the external prod `/api/health` check behind alert C9 (#3024, `synthetic-monitoring.tf`). From Grafana Cloud → Testing & synthetics → Synthetics → Config. Once `GRAFANA_URL`, `GRAFANA_AUTH` and `GRAFANA_OPERATOR_EMAIL` are set, missing SM secrets **fail** the deploy rather than skip it. |
 
 Until `GRAFANA_URL`, `GRAFANA_AUTH` and `GRAFANA_OPERATOR_EMAIL` are set, the deploy job is a no-op gate. The PR acceptance bar
 is `terraform fmt`/`validate`-clean config plus `actionlint`-clean workflows,
