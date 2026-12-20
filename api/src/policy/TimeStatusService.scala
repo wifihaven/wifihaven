@@ -343,6 +343,15 @@ class TimeStatusServiceLive(
 
   // Compute household-day `date` live through the same per-day path every day state uses and write
   // it back as settled, once per (household, date) however many reads ask at the same time.
+  //
+  // #3069: the computation runs on its own daemon fiber, which completes the promise and frees the
+  // slot itself; every caller, the first included, only awaits the promise. A caller can be
+  // interrupted at any point (a snapshot build whose HTTP client disconnects), and an interrupted
+  // fiber runs finalizers only: when the first caller computed inline and freed the slot after
+  // `.exit`, an interrupt mid-compute left the slot registered with a promise nobody would complete,
+  // and every later read of that day, the reconcile ticker's included, waited on it forever.
+  // Registering the promise and forking the computation happen in one uninterruptible step, so the
+  // slot never exists without the fiber that will free it.
   private def refill(
       household: HouseholdId,
       now: Instant,
@@ -350,34 +359,48 @@ class TimeStatusServiceLive(
       settings: HouseholdSettings,
   ): Task[Map[ProfileId, DayUsage]] =
     Promise.make[Throwable, Map[ProfileId, DayUsage]].flatMap { mine =>
-      refills
-        .modify { inFlight =>
-          inFlight.get((household, date)) match {
-            case Some(p) => (Left(p), inFlight)
-            case None    => (Right(mine), inFlight.updated((household, date), mine))
-          }
+      ZIO
+        .uninterruptibleMask { restore =>
+          refills
+            .modify { inFlight =>
+              inFlight.get((household, date)) match {
+                case Some(p) => (Left(p), inFlight)
+                case None    => (Right(mine), inFlight.updated((household, date), mine))
+              }
+            }
+            .flatMap {
+              case Left(theirs) => ZIO.succeed(theirs)
+              case Right(p)     =>
+                restore(computeRefill(household, now, date, settings)).exit
+                  .flatMap(ex => p.done(ex) *> refills.update(_ - ((household, date))))
+                  .forkDaemon
+                  .as(p)
+            }
         }
-        .flatMap {
-          case Left(theirs) => theirs.await
-          case Right(p)     =>
-            // An invalidating write (an assignment, group or settings edit) that commits while this
-            // computes would have its delete land before our write, leaving rows computed under the
-            // old definition marked settled. So the write is conditional: it runs under the
-            // household lock every invalidation takes, and only if the household's dispositions
-            // fingerprint still equals the one read before the compute.
-            (for {
-              before  <- settledRepo.fingerprint(household)
-              rows    <- rawDayStateAllLive(household, now, date, settings)
-                .map(_.map((pid, st) => pid -> TimeStatusService.dayUsage(st)))
-              written <- settledRepo
-                .writeSettled(household, date, rows, SettledUsage.dayEnd(date, settings), before)
-              _       <- ZIO.unless(written || rows.isEmpty)(
-                ZIO.logInfo(s"settled usage: not settling $date, its definition changed meanwhile"),
-              )
-            } yield rows).exit
-              .flatMap(ex => p.done(ex) *> refills.update(_ - ((household, date))) *> ZIO.done(ex))
-        }
+        .flatMap(_.await)
     }
+
+  private def computeRefill(
+      household: HouseholdId,
+      now: Instant,
+      date: LocalDate,
+      settings: HouseholdSettings,
+  ): Task[Map[ProfileId, DayUsage]] =
+    // An invalidating write (an assignment, group or settings edit) that commits while this computes
+    // would have its delete land before our write, leaving rows computed under the old definition
+    // marked settled. So the write is conditional: it runs under the household lock every
+    // invalidation takes, and only if the household's dispositions fingerprint still equals the one
+    // read before the compute.
+    for {
+      before  <- settledRepo.fingerprint(household)
+      rows    <- rawDayStateAllLive(household, now, date, settings)
+        .map(_.map((pid, st) => pid -> TimeStatusService.dayUsage(st)))
+      written <- settledRepo
+        .writeSettled(household, date, rows, SettledUsage.dayEnd(date, settings), before)
+      _       <- ZIO.unless(written || rows.isEmpty)(
+        ZIO.logInfo(s"settled usage: not settling $date, its definition changed meanwhile"),
+      )
+    } yield rows
 
   // #2077: the AmbientGate for a request — Off (no DB touch) unless the master
   // switch is on. The learned window is always evaluated as of the household-local

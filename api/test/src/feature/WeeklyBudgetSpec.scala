@@ -994,6 +994,35 @@ object WeeklyBudgetSpec
           appWeek(again(a), rb).contains(25),
         )
       },
+      test("#3069: a read interrupted while it refills a day does not stall the next read") {
+        for {
+          r       <- rig()
+          pr      <- ZIO.service[ProfileRepo]
+          trr     <- ZIO.service[TrafficReportRepo]
+          a       <- pr.create("A", Nil)
+          y       <- app1("youtube.com")
+          _       <- assign(y, a)
+          _       <- device(macA, a)
+          _       <- traffic(r, macA, "youtube.com", at(mon, 10), 20)
+          // The first read owns Monday's refill and is interrupted while the refill is mid-compute,
+          // the way a snapshot build is when its request's client disconnects. The compute is held
+          // until then and released after, as a real one finishes its queries.
+          entered <- Promise.make[Nothing, Unit]
+          release <- Promise.make[Nothing, Unit]
+          race    <- Ref.make(Option[Task[Unit]](entered.succeed(()) *> release.await))
+          raced   <- svcWith(new RacingTrafficRepo(trr, mon, race))
+          owner   <- raced.dayStateAll(hh, nowThu, thu, r.settings).fork
+          _       <- entered.await
+          _       <- owner.interrupt
+          _       <- release.succeed(())
+          // The same service, so the same in-flight map. The race has fired, so this read runs
+          // straight through; it can only stall on the interrupted owner's slot.
+          next    <- raced.dayStateAll(hh, nowThu, thu, r.settings).timeout(30.seconds)
+        } yield assertTrue(next.exists(s => appWeek(s(a), y).contains(20)))
+        // Live clock only so the 30 s timeout can fire: nothing here waits on wall time for async
+        // work to land (every step is sequenced by promises). Under the test clock the timeout
+        // never fires, so on main the stalled read would hang the suite instead of failing this test.
+      } @@ TestAspect.withLiveClock,
       test("the settle pass passes over a household with no profiles") {
         for {
           r     <- rig()
