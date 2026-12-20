@@ -1019,6 +1019,9 @@ object WeeklyBudgetSpec
           // straight through; it can only stall on the interrupted owner's slot.
           next    <- raced.dayStateAll(hh, nowThu, thu, r.settings).timeout(30.seconds)
         } yield assertTrue(next.exists(s => appWeek(s(a), y).contains(20)))
+        // Live clock only so the 30 s timeout can fire: nothing here waits on wall time for async
+        // work to land (every step is sequenced by promises). Under the test clock the timeout
+        // never fires, so on main the stalled read would hang the suite instead of failing this test.
       } @@ TestAspect.withLiveClock,
       test("the settle pass passes over a household with no profiles") {
         for {
