@@ -352,17 +352,21 @@ object TimeStatusCacheSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostg
         _        <- cache.snapshot.repeatUntil(_.hits == 1L)
         _        <- owner.interrupt
         _        <- release.succeed(())
-        exit     <- follower.await
+        exit     <- follower.await.timeout(30.seconds)
         count    <- loads.get
-        after    <- cache.getOrLoadDaily(pid, today, today)(load)
+        after    <- cache.getOrLoadDaily(pid, today, today)(load).timeout(30.seconds)
         stats    <- cache.snapshot
       } yield assertTrue(
-        exit == Exit.succeed(sample),
+        exit.contains(Exit.succeed(sample)),
         count == 1,
-        after == sample,
+        after.contains(sample),
         stats.misses == 1L, // the value the interrupted caller started loading was still cached
       )
-    },
+      // Live clock only so the 30 s timeouts can fire: nothing here waits on wall time for async
+      // work to land (every step is sequenced by promises). A single-flight that leaked the key
+      // (#3069) would leave the follower waiting forever; under the test clock that would hang the
+      // suite instead of failing this test.
+    } @@ TestAspect.withLiveClock,
     test("Cache-Control: no-store for today, max-age=3600 for past") {
       for {
         _           <- cleanDb

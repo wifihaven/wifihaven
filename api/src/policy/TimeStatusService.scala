@@ -1,5 +1,6 @@
 package wifihaven.api.policy
 
+import wifihaven.api.cache.SingleFlight
 import wifihaven.api.db.*
 import wifihaven.api.metrics.AppMetrics
 import wifihaven.api.presence.{AmbientGate, Presence, PresenceRow}
@@ -246,10 +247,7 @@ class TimeStatusServiceLive(
 
   // Single-flight per (household, date) for the write-through refill (#2012's shape): concurrent
   // reads of a cold day share one live computation and one write.
-  private val refills: Ref.Synchronized[
-    Map[(HouseholdId, LocalDate), Promise[Throwable, Map[ProfileId, DayUsage]]],
-  ] =
-    Unsafe.unsafe(implicit u => Ref.Synchronized.unsafe.make(Map.empty))
+  private val refills = new SingleFlight[(HouseholdId, LocalDate), Map[ProfileId, DayUsage]]
 
   def settleWeek(household: HouseholdId, now: Instant, settings: HouseholdSettings): Task[Int] = {
     val today = PolicyService.householdLocalDate(now, settings)
@@ -344,41 +342,17 @@ class TimeStatusServiceLive(
   // Compute household-day `date` live through the same per-day path every day state uses and write
   // it back as settled, once per (household, date) however many reads ask at the same time.
   //
-  // #3069: the computation runs on its own daemon fiber, which completes the promise and frees the
-  // slot itself; every caller, the first included, only awaits the promise. A caller can be
-  // interrupted at any point (a snapshot build whose HTTP client disconnects), and an interrupted
-  // fiber runs finalizers only: when the first caller computed inline and freed the slot after
-  // `.exit`, an interrupt mid-compute left the slot registered with a promise nobody would complete,
-  // and every later read of that day, the reconcile ticker's included, waited on it forever.
-  // Registering the promise and forking the computation happen in one uninterruptible step, so the
-  // slot never exists without the fiber that will free it.
+  // #3069: the computation runs on its own fiber (`SingleFlight`), so a caller interrupted mid-
+  // refill (a snapshot build whose HTTP client disconnects) cannot leave the day's slot registered
+  // with a promise nobody will complete, which made every later read of that day, the reconcile
+  // ticker's included, wait on it forever.
   private def refill(
       household: HouseholdId,
       now: Instant,
       date: LocalDate,
       settings: HouseholdSettings,
   ): Task[Map[ProfileId, DayUsage]] =
-    Promise.make[Throwable, Map[ProfileId, DayUsage]].flatMap { mine =>
-      ZIO
-        .uninterruptibleMask { restore =>
-          refills
-            .modify { inFlight =>
-              inFlight.get((household, date)) match {
-                case Some(p) => (Left(p), inFlight)
-                case None    => (Right(mine), inFlight.updated((household, date), mine))
-              }
-            }
-            .flatMap {
-              case Left(theirs) => ZIO.succeed(theirs)
-              case Right(p)     =>
-                restore(computeRefill(household, now, date, settings)).exit
-                  .flatMap(ex => p.done(ex) *> refills.update(_ - ((household, date))))
-                  .forkDaemon
-                  .as(p)
-            }
-        }
-        .flatMap(_.await)
-    }
+    refills((household, date))(computeRefill(household, now, date, settings))
 
   private def computeRefill(
       household: HouseholdId,
