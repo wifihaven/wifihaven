@@ -330,6 +330,39 @@ object TimeStatusCacheSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostg
         outcomes.forall(_._2.forall(_ == sample)),// …the same in-flight result
       )
     },
+    test("#3077: interrupting the caller that loads a key does not fail a caller waiting on it") {
+      // The first caller to miss starts the load; a second caller for the same key waits on that
+      // load. Interrupting the first caller (its client disconnected, say) must not fail the second,
+      // which nothing interrupted: it still gets the loaded value, from the one load.
+      val today  = LocalDate.parse("2026-06-27")
+      val pid    = ProfileId(7L)
+      val sample =
+        ProfileTimeStatus(pid, "Kid", today.toString, Some(60), 0, 0, Some(60), Nil, Nil, Nil)
+      for {
+        cache   <- TimeStatusCache.make()
+        loads   <- Ref.make(0)
+        entered <- Promise.make[Nothing, Unit]
+        release <- Promise.make[Nothing, Unit]
+        load = loads.update(_ + 1) *> entered.succeed(()) *> release.await.as(sample)
+        owner    <- cache.getOrLoadDaily(pid, today, today)(load).fork
+        _        <- entered.await
+        follower <- cache.getOrLoadDaily(pid, today, today)(load).fork
+        // A caller served off the in-flight load counts as a hit just before it awaits that load,
+        // so one hit means the follower has found the owner's load and is waiting on it.
+        _        <- cache.snapshot.repeatUntil(_.hits == 1L)
+        _        <- owner.interrupt
+        _        <- release.succeed(())
+        exit     <- follower.await
+        count    <- loads.get
+        after    <- cache.getOrLoadDaily(pid, today, today)(load)
+        stats    <- cache.snapshot
+      } yield assertTrue(
+        exit == Exit.succeed(sample),
+        count == 1,
+        after == sample,
+        stats.misses == 1L, // the value the interrupted caller started loading was still cached
+      )
+    },
     test("Cache-Control: no-store for today, max-age=3600 for past") {
       for {
         _           <- cleanDb
