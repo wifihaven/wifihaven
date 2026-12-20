@@ -1004,14 +1004,17 @@ object WeeklyBudgetSpec
           _       <- assign(y, a)
           _       <- device(macA, a)
           _       <- traffic(r, macA, "youtube.com", at(mon, 10), 20)
-          // The first read owns Monday's refill and parks inside it, the way a snapshot build does
-          // when its request's client disconnects mid-build; then it is interrupted.
+          // The first read owns Monday's refill and is interrupted while the refill is mid-compute,
+          // the way a snapshot build is when its request's client disconnects. The compute is held
+          // until then and released after, as a real one finishes its queries.
           entered <- Promise.make[Nothing, Unit]
-          race    <- Ref.make(Option[Task[Unit]](entered.succeed(()) *> ZIO.never))
+          release <- Promise.make[Nothing, Unit]
+          race    <- Ref.make(Option[Task[Unit]](entered.succeed(()) *> release.await))
           raced   <- svcWith(new RacingTrafficRepo(trr, mon, race))
           owner   <- raced.dayStateAll(hh, nowThu, thu, r.settings).fork
           _       <- entered.await
           _       <- owner.interrupt
+          _       <- release.succeed(())
           // The same service, so the same in-flight map. The race has fired, so this read runs
           // straight through; it can only stall on the interrupted owner's slot.
           next    <- raced.dayStateAll(hh, nowThu, thu, r.settings).timeout(30.seconds)
