@@ -290,10 +290,10 @@ object TimeStatusCacheSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostg
       // the in-flight result instead of launching their own build.
       //
       // `count == 1` is invariant for any interleaving (#2121). Registration is an atomic
-      // `ConcurrentHashMap.putIfAbsent`, and the winner does `cache.put` BEFORE freeing its
-      // in-flight slot (`onExit`). A late caller that already missed the cache CAN still win a
-      // second `putIfAbsent` once the winner frees its slot — so the winner branch re-checks the
-      // cache before loading; because `put` happens-before the slot is freed, that re-check is
+      // `ConcurrentHashMap.putIfAbsent`, and the winner's load fiber (#3077) does `cache.put`
+      // BEFORE freeing its in-flight slot. A late caller that already missed the cache CAN still
+      // win a second `putIfAbsent` once the winner frees its slot — so the winner branch re-checks
+      // the cache before loading; because `put` happens-before the slot is freed, that re-check is
       // guaranteed to hit and the follower skips its build. (Before #2121 the winner did not
       // re-check, so this exact interleaving launched a second `load` and the test flaked with
       // `count == 2`.) Without single-flight at all, N would miss and run `load` (count == N).
