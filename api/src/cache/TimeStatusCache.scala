@@ -6,7 +6,6 @@ import zio.*
 
 import java.time.LocalDate
 import java.time.Duration as JDuration
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.LongAdder
 
 import com.github.benmanes.caffeine.cache.{Cache, Caffeine}
@@ -146,11 +145,10 @@ object TimeStatusCache {
     // each independently run the O(N-profile) `load` and stampede the small DB pool — which timed
     // out `/api/time/status` when CD Gate 1 + Gate 3b hit a freshly-deployed, cold-cache staging
     // in parallel (reproduced: 1 cold call ~5s, 3 concurrent ~13s, 10 concurrent >30s). With it,
-    // the caller that wins `putIfAbsent` runs `load`; every other concurrent caller awaits that one
-    // in-flight Promise and does no DB work. The slot is always freed on completion (success,
-    // failure, OR interrupt) so a failed/interrupted load never wedges followers or caches a bad
-    // value — followers just see the same outcome and the next caller re-loads.
-    private val inFlight = new ConcurrentHashMap[Key, Promise[Throwable, AnyRef]]()
+    // one `load` runs per key at a time and every concurrent caller awaits that one run, doing no
+    // DB work of its own. A failed load caches nothing: its callers see the failure and the next
+    // caller re-loads. Interrupting a caller does not interrupt the load (#3077, `SingleFlight`).
+    private val loads = new SingleFlight[Key, AnyRef]
 
     def getOrLoadDaily(
         profileId: ProfileId,
@@ -186,43 +184,36 @@ object TimeStatusCache {
         case Some(v) =>
           ZIO.succeed(hits.increment()).as(v.asInstanceOf[V])
         case None    =>
-          // #2012 single-flight: register an in-flight Promise for this key. The caller that wins
-          // `putIfAbsent` owns the load; concurrent missers await its result instead of stampeding
-          // the DB pool with N redundant builds.
-          Promise.make[Throwable, AnyRef].flatMap { mine =>
-            Option(inFlight.putIfAbsent(key, mine)) match {
-              case Some(existing) =>
-                // Served off the in-flight load — no DB work — so it counts as a hit, keeping the
-                // periodic hit-rate stats representative of how much load the cache actually saved.
-                ZIO.succeed(hits.increment()) *> existing.await.map(_.asInstanceOf[V])
-              case None           =>
-                // We own the slot. Compute the owned result, then ALWAYS free the slot and publish
-                // the outcome to followers via a single `onExit` — even on failure or interrupt —
-                // so the in-flight entry can never wedge waiters or leak regardless of which path
-                // (re-check hit vs. load) ran.
-                //
-                // #2012 race: we missed the cache, then won `putIfAbsent` — but a *prior* winner
-                // for this key may have completed in the window between our miss and our win. That
-                // winner does `cache.put` BEFORE it frees its slot (both inside this same `onExit`),
-                // so if the slot was free for us to win, any value it produced is already in the
-                // cache. Re-check before loading: on a hit we skip the redundant build entirely
-                // (the shared `onExit` then publishes the cached value to any follower that grabbed
-                // `mine`). This closes the window where a late follower would otherwise launch a
-                // second `load` (`count == 2`). A prior winner that *failed* leaves the cache empty,
-                // so we correctly fall through and re-load.
-                ZIO
-                  .succeed(Option(cache.getIfPresent(key)))
-                  .flatMap {
-                    case Some(v) => ZIO.succeed(hits.increment()).as(v.asInstanceOf[V])
-                    case None    =>
-                      ZIO.succeed(misses.increment()) *>
-                        load.tap(v => ZIO.succeed(cache.put(key, v)))
-                  }
-                  .onExit(exit => ZIO.succeed(inFlight.remove(key, mine)) *> mine.done(exit))
-            }
-          }
+          // #2012 single-flight: concurrent missers for this key await one `load` instead of
+          // stampeding the DB pool with N redundant builds. A caller that joins a load already in
+          // flight does no DB work, so it counts as a hit, keeping the periodic hit-rate stats
+          // representative of how much load the cache actually saved.
+          loads(key, onJoin = ZIO.succeed(hits.increment()))(loadOwned(key, cache, load))
+            .map(_.asInstanceOf[V])
       }
     }
+
+    // The run `loads` starts for a key with no load in flight.
+    private def loadOwned[V <: AnyRef](
+        key: Key,
+        cache: Cache[Key, AnyRef],
+        load: => Task[V],
+    ): Task[AnyRef] =
+      // #2012 race: we missed the cache, then started this key's run in `loads` — but a *prior*
+      // run for this key may have completed in the window between our miss and our start. That run does
+      // `cache.put` BEFORE `loads` frees its key, so if the key was free for us to start a run, any
+      // value it produced is already in the cache. Re-check before loading: on a hit we skip the
+      // redundant build entirely (and the cached value goes to any caller that joined our run).
+      // This closes the window where a late follower would otherwise launch a second `load`
+      // (`count == 2`). A prior run that *failed* leaves the cache empty, so we correctly fall
+      // through and re-load.
+      ZIO
+        .succeed(Option(cache.getIfPresent(key)))
+        .flatMap {
+          case Some(v) => ZIO.succeed(hits.increment()).as(v)
+          case None    =>
+            ZIO.succeed(misses.increment()) *> load.tap(v => ZIO.succeed(cache.put(key, v)))
+        }
 
     def invalidateAll: UIO[Unit] = ZIO.succeed {
       todayCache.invalidateAll()

@@ -290,10 +290,10 @@ object TimeStatusCacheSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostg
       // the in-flight result instead of launching their own build.
       //
       // `count == 1` is invariant for any interleaving (#2121). Registration is an atomic
-      // `ConcurrentHashMap.putIfAbsent`, and the winner does `cache.put` BEFORE freeing its
-      // in-flight slot (`onExit`). A late caller that already missed the cache CAN still win a
-      // second `putIfAbsent` once the winner frees its slot — so the winner branch re-checks the
-      // cache before loading; because `put` happens-before the slot is freed, that re-check is
+      // `ConcurrentHashMap.putIfAbsent`, and the winner's load fiber (#3077) does `cache.put`
+      // BEFORE freeing its in-flight slot. A late caller that already missed the cache CAN still
+      // win a second `putIfAbsent` once the winner frees its slot — so the winner branch re-checks
+      // the cache before loading; because `put` happens-before the slot is freed, that re-check is
       // guaranteed to hit and the follower skips its build. (Before #2121 the winner did not
       // re-check, so this exact interleaving launched a second `load` and the test flaked with
       // `count == 2`.) Without single-flight at all, N would miss and run `load` (count == N).
@@ -330,6 +330,43 @@ object TimeStatusCacheSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostg
         outcomes.forall(_._2.forall(_ == sample)),// …the same in-flight result
       )
     },
+    test("#3077: interrupting the caller that loads a key does not fail a caller waiting on it") {
+      // The first caller to miss starts the load; a second caller for the same key waits on that
+      // load. Interrupting the first caller (its client disconnected, say) must not fail the second,
+      // which nothing interrupted: it still gets the loaded value, from the one load.
+      val today  = LocalDate.parse("2026-06-27")
+      val pid    = ProfileId(7L)
+      val sample =
+        ProfileTimeStatus(pid, "Kid", today.toString, Some(60), 0, 0, Some(60), Nil, Nil, Nil)
+      for {
+        cache   <- TimeStatusCache.make()
+        loads   <- Ref.make(0)
+        entered <- Promise.make[Nothing, Unit]
+        release <- Promise.make[Nothing, Unit]
+        load = loads.update(_ + 1) *> entered.succeed(()) *> release.await.as(sample)
+        owner    <- cache.getOrLoadDaily(pid, today, today)(load).fork
+        _        <- entered.await
+        follower <- cache.getOrLoadDaily(pid, today, today)(load).fork
+        // A caller served off the in-flight load counts as a hit just before it awaits that load,
+        // so one hit means the follower has found the owner's load and is waiting on it.
+        _        <- cache.snapshot.repeatUntil(_.hits == 1L)
+        _        <- owner.interrupt
+        _        <- release.succeed(())
+        exit     <- follower.await.timeout(30.seconds)
+        count    <- loads.get
+        after    <- cache.getOrLoadDaily(pid, today, today)(load).timeout(30.seconds)
+        stats    <- cache.snapshot
+      } yield assertTrue(
+        exit.contains(Exit.succeed(sample)),
+        count == 1,
+        after.contains(sample),
+        stats.misses == 1L, // the value the interrupted caller started loading was still cached
+      )
+      // Live clock only so the 30 s timeouts can fire: nothing here waits on wall time for async
+      // work to land (every step is sequenced by promises). A single-flight that leaked the key
+      // (#3069) would leave the follower waiting forever; under the test clock that would hang the
+      // suite instead of failing this test.
+    } @@ TestAspect.withLiveClock,
     test("Cache-Control: no-store for today, max-age=3600 for past") {
       for {
         _           <- cleanDb
