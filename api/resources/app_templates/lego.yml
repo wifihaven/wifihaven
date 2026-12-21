@@ -85,10 +85,32 @@ icon_type: url
 #   gateway, not a content page); "lake router" reads as data-lake/telemetry
 #   ingestion, treated like `cs.analytics.lego.com` (analytics, already
 #   excluded) rather than app content.
-#   identity.lego.com, avatar.lego.com, kids.lego.com, play.lego.com — real
-#   and live, but very low volume (<=2 min/30d each); left as watch-items
-#   rather than added on this little evidence. Re-check next pass if volume
-#   grows.
+#   identity.lego.com, avatar.lego.com, play.lego.com — real and live, but
+#   still very low volume in this pass's 7-day sweep; left as watch-items.
+#   Re-check next pass if volume grows. (kids.lego.com graduated out of this
+#   list — see #3079 below.)
+#   assets.lego.com — real recurring kid traffic (#3079 below), but NOT
+#   added: it is the LEGO shop's own general asset CDN, not a kids-only one.
+#   Live fetch of `www.lego.com/en-us/themes` on 2026-12-21 found hundreds of
+#   `assets.lego.com` references (637 image, 154 thumbnail, 102 logo, 91
+#   icon), and `/categories/new-sets-and-products` another 281 icon
+#   references; `/minifigure-factory` (a shop page) also loads from it
+#   heavily, while `kids.lego.com` only uses it for a handful of icons. A
+#   differently-CDN'd `www.lego.com` does NOT mean the shop doesn't use this
+#   host — the shop's own pages reference `assets.lego.com` by hostname
+#   directly, which is what the device resolves and what gets matched, so
+#   adding it would pull ordinary shop browsing into this app's time budget
+#   and break shop/support images when the app is blocked or over budget.
+#
+# #3079 (2026-12-21 weekly app-catalog pass): kids.lego.com cleared the
+# volume bar this #2915 left it under. 7-day usage-by-app orphanHosts
+# (time-weighted, not just bytes) showed it recurring on 2 of 7 days on the
+# same kid profile (Octavius), title-confirmed "LEGO.com for kids"
+# (redirects to /en-us) — the LEGO Kids portal, distinct from the
+# shop/marketing apex this template already excludes. (assets.lego.com also
+# recurred this pass, at higher volume, but is excluded — see above. A
+# Minecraft Bedrock "Featured Servers" cluster was also checked and left
+# untemplated; see evidence/classification-3079.md and SKILL.md.)
 hosts:
   - cobuild.i.lego.com
   - dbix.i.lego.com
@@ -100,3 +122,4 @@ hosts:
   - buildertool.thelegogroup.com
   - new.avatar.lego.com
   - cube.lego.com
+  - kids.lego.com
