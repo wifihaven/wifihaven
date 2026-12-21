@@ -262,6 +262,42 @@ above is now wrong, fix the step too — don't just log around it.
 
 ## Learnings log (newest first)
 
+- **2026-12-21 (#3079)** — **Minecraft Bedrock's built-in "Featured Servers"
+  list pings its whole partner roster at once, and that shape is easy to
+  mistake for real multiplayer engagement if you don't check for repetition
+  across days.** Seven hosts (CubeCraft, The Hive, Lifeboat, InPvP/MegaSMP,
+  Enchanted, Galaxite — all real, Microsoft-partnered Bedrock server
+  networks, confirmed via title fetch or vendor support docs) showed up
+  together in a 7-day orphan sweep, each with modest (~1-5 min) presence —
+  individually plausible as real play. But all seven landed on the exact
+  SAME single day and SAME profile, with near-identical durations and zero
+  repetition on the other six days in the window. That's the tell: a kid
+  actually playing on one server for real would be expected to look
+  different in duration/timing from five unrelated competitors, not
+  identical to them. **Before templating a same-brand-family cluster that
+  all shows up together, check whether it recurs on MULTIPLE DAYS or just
+  once** — a single-day burst across many otherwise-unrelated operators is
+  more likely a client UI feature enumerating its list than six separate
+  play sessions. Left as a watch-item (not templated); would need to show up
+  on a second, different day to count as real. Note this is the OPPOSITE
+  conclusion from the #2699 Eaglercraft-relay precedent, which used the same
+  "matched pattern across multiple hosts" shape as POSITIVE evidence — the
+  difference is that Eaglercraft's relays are the SAME app's own
+  client-side relay-selection logic (support infra for one app, confirmed by
+  the creator's own published relay list), while these seven are
+  independent third-party businesses the game happens to list in a menu.
+  Don't let the shape alone decide; check what owns the pattern.
+- **2026-12-21 (#3079)** — A prior pass's "very low volume, <=2 min/30d,
+  watch-item" verdict (here: `kids.lego.com`, #2915) is worth re-checking
+  with the TIME-WEIGHTED `usage-by-app` orphan sweep rather than the raw
+  byte-ranked `recent-apexes` table — a host that's thin by bytes can still
+  show real multi-day recurrence once you look at proportional/presence
+  seconds per day. `kids.lego.com` and `assets.lego.com` both cleared the
+  bar this way (2-3 distinct days each over one week), while three OTHER
+  hosts in the very same `lego.yml` "left OUT" list (`identity.lego.com`,
+  `avatar.lego.com`, `play.lego.com`) still showed zero orphan hits and
+  stayed excluded — re-checking a watch-item list doesn't mean promoting
+  everything on it, just testing each one again against fresh data.
 - **2026-12-14 (#3046)** — **A `curl: (56) Recv failure: Connection reset by
   peer` on exactly one `recent-apexes` call, in an otherwise-healthy
   sequential sweep, is a single transient hiccup — check `/api/health`,

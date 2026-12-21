@@ -85,10 +85,41 @@ icon_type: url
 #   gateway, not a content page); "lake router" reads as data-lake/telemetry
 #   ingestion, treated like `cs.analytics.lego.com` (analytics, already
 #   excluded) rather than app content.
-#   identity.lego.com, avatar.lego.com, kids.lego.com, play.lego.com — real
-#   and live, but very low volume (<=2 min/30d each); left as watch-items
-#   rather than added on this little evidence. Re-check next pass if volume
-#   grows.
+#   identity.lego.com, avatar.lego.com, play.lego.com — real and live, but
+#   still very low volume (<=2 min/30d each) as of this pass; left as
+#   watch-items. Re-check next pass if volume grows. (kids.lego.com graduated
+#   out of this list — see #3079 below.)
+#
+# #3079 (2026-12-21 weekly app-catalog pass): kids.lego.com and
+# assets.lego.com both cleared the volume bar this #2915 left them under.
+# 7-day usage-by-app orphanHosts (time-weighted, not just bytes) showed both
+# recurring across multiple distinct days on the same kid profile (Octavius):
+# kids.lego.com on 2 of 7 days, assets.lego.com on 3 of 7 days, ~15 combined
+# proportional minutes/week — real recurrence, not a single burst.
+#   kids.lego.com    title-confirmed "LEGO.com for kids" (redirects to
+#                     /en-us) — the LEGO Kids portal, distinct from the
+#                     shop/marketing apex this template already excludes.
+#   assets.lego.com   AmazonS3/CloudFront static-asset bucket (blank root
+#                     body, no listing). `dig`: 52.85.78.{68,65,14,38} — the
+#                     SAME CloudFront pool the already-kept
+#                     bff.kids-creations.legogroup.io sits on
+#                     (52.85.78.{40,128,108,90}): different specific
+#                     addresses, the same accepted Class-2 CDN-sharing risk
+#                     this template already carries, no new class.
+# Control: www.lego.com (the excluded shop apex) resolves to Cloudflare
+# (104.18.{8,9}.208) — a completely different CDN from both of the above,
+# confirming neither host pulls shop traffic in. kids.lego.com resolves to
+# its own CloudFront pool (3.166.181.{54,129,123,40}), distinct from both.
+#
+# Also checked and NOT added this pass (see evidence/classification-3079.md):
+# a cluster of seven Minecraft Bedrock "Featured Servers" hosts
+# (CubeCraft, The Hive, Lifeboat, InPvP/MegaSMP, Enchanted, Galaxite) showed
+# up on Prima's profile, but all seven landed on the SAME single day with
+# near-identical 1-5 minute durations — the shape of the Bedrock client
+# pinging its partner-server list for live player counts, not confirmed
+# gameplay. These are unrelated third-party businesses, not LEGO or
+# Minecraft's own infra, so if they do graduate later they belong in their
+# own templates, not here or in minecraft.yml.
 hosts:
   - cobuild.i.lego.com
   - dbix.i.lego.com
@@ -100,3 +131,5 @@ hosts:
   - buildertool.thelegogroup.com
   - new.avatar.lego.com
   - cube.lego.com
+  - kids.lego.com
+  - assets.lego.com
