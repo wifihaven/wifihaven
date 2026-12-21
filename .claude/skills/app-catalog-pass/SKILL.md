@@ -262,42 +262,58 @@ above is now wrong, fix the step too — don't just log around it.
 
 ## Learnings log (newest first)
 
-- **2026-12-21 (#3079)** — **Minecraft Bedrock's built-in "Featured Servers"
-  list pings its whole partner roster at once, and that shape is easy to
-  mistake for real multiplayer engagement if you don't check for repetition
-  across days.** Seven hosts (CubeCraft, The Hive, Lifeboat, InPvP/MegaSMP,
-  Enchanted, Galaxite — all real, Microsoft-partnered Bedrock server
-  networks, confirmed via title fetch or vendor support docs) showed up
-  together in a 7-day orphan sweep, each with modest (~1-5 min) presence —
-  individually plausible as real play. But all seven landed on the exact
-  SAME single day and SAME profile, with near-identical durations and zero
-  repetition on the other six days in the window. That's the tell: a kid
-  actually playing on one server for real would be expected to look
-  different in duration/timing from five unrelated competitors, not
-  identical to them. **Before templating a same-brand-family cluster that
-  all shows up together, check whether it recurs on MULTIPLE DAYS or just
-  once** — a single-day burst across many otherwise-unrelated operators is
-  more likely a client UI feature enumerating its list than six separate
-  play sessions. Left as a watch-item (not templated); would need to show up
-  on a second, different day to count as real. Note this is the OPPOSITE
-  conclusion from the #2699 Eaglercraft-relay precedent, which used the same
-  "matched pattern across multiple hosts" shape as POSITIVE evidence — the
-  difference is that Eaglercraft's relays are the SAME app's own
-  client-side relay-selection logic (support infra for one app, confirmed by
-  the creator's own published relay list), while these seven are
-  independent third-party businesses the game happens to list in a menu.
-  Don't let the shape alone decide; check what owns the pattern.
-- **2026-12-21 (#3079)** — A prior pass's "very low volume, <=2 min/30d,
-  watch-item" verdict (here: `kids.lego.com`, #2915) is worth re-checking
-  with the TIME-WEIGHTED `usage-by-app` orphan sweep rather than the raw
-  byte-ranked `recent-apexes` table — a host that's thin by bytes can still
-  show real multi-day recurrence once you look at proportional/presence
-  seconds per day. `kids.lego.com` and `assets.lego.com` both cleared the
-  bar this way (2-3 distinct days each over one week), while three OTHER
-  hosts in the very same `lego.yml` "left OUT" list (`identity.lego.com`,
-  `avatar.lego.com`, `play.lego.com`) still showed zero orphan hits and
-  stayed excluded — re-checking a watch-item list doesn't mean promoting
-  everything on it, just testing each one again against fresh data.
+- **2026-12-21 (#3079)** — **A same-brand-family cluster that all shows up on
+  the exact same single day, with near-identical durations and zero
+  repetition on other days, is a shape worth distrusting before templating
+  it — but say so as a hypothesis, not a confirmed mechanism** (a first draft
+  of this entry stated it as fact; caught by independent PR review). Seven
+  hosts (CubeCraft, The Hive, Lifeboat, InPvP/MegaSMP, Enchanted, Galaxite —
+  all real, Microsoft-partnered Bedrock server networks, confirmed via title
+  fetch or vendor support docs) showed up together in a 7-day orphan sweep,
+  each with modest (~1-5 min) presence — individually plausible as real play.
+  But all seven landed on the exact SAME single day and SAME profile, with
+  near-identical durations and zero repetition on the other six days in the
+  window — consistent with, but not proof of, the Bedrock client's own
+  "Featured Servers" tab pinging its partner list for live player counts
+  (no packet capture or vendor doc actually confirms this). **Before
+  templating a same-brand-family cluster that all shows up together, check
+  whether it recurs on MULTIPLE DAYS or just once**, and write the
+  explanation as "consistent with X" rather than "is X" when you haven't
+  independently verified the mechanism. Left as a watch-item (not
+  templated); would need to show up on a second, different day to count as
+  real either way. Note this is the OPPOSITE conclusion from the #2699
+  Eaglercraft-relay precedent, which used the same "matched pattern across
+  multiple hosts" shape as POSITIVE evidence — the difference is that
+  Eaglercraft's relays are the SAME app's own client-side relay-selection
+  logic (support infra for one app, confirmed by the creator's own
+  published relay list), while these seven are independent third-party
+  businesses the game happens to list in a menu. Don't let the shape alone
+  decide; check what owns the pattern.
+- **2026-12-21 (#3079)** — **GOT THIS WRONG IN THE FIRST DRAFT, caught by
+  independent PR review: a generic-looking `assets.<brand>` host can be the
+  BRAND'S OWN SHOP'S asset CDN, not a kids-only one — check it against the
+  EXCLUDED site's own page source, not just its DNS/CDN.** The first draft
+  shipped `assets.lego.com` alongside `kids.lego.com`, reasoning that because
+  `www.lego.com` (the shop, deliberately excluded) resolves through a
+  DIFFERENT CDN (Cloudflare) than `assets.lego.com` (CloudFront), the shop
+  couldn't be pulling it in. That reasoning is backwards: enforcement matches
+  on the HOSTNAME a device resolves, not on which CDN fronts a DIFFERENT
+  hostname — what matters is whether the excluded site's own HTML references
+  the candidate host directly. A live fetch of `www.lego.com/en-us/themes`
+  found hundreds of `assets.lego.com` references (637 image, 154 thumbnail,
+  102 logo, 91 icon) on the shop's own page, plus 281 more on
+  `/categories/new-sets-and-products` and heavy use on `/minifigure-factory`
+  — `kids.lego.com` itself only used a handful of icons from it. **Before
+  shipping any `assets.`/`cdn.`/`static.`-shaped host whose apex you've
+  deliberately excluded elsewhere in the same template, fetch the EXCLUDED
+  page's own HTML and grep for the candidate hostname** — a CDN-provider
+  comparison between two DIFFERENT hostnames proves nothing about whether one
+  references the other. `kids.lego.com` itself (title-confirmed "LEGO.com for
+  kids", its own distinct kid-facing site) shipped fine on the same
+  time-weighted recurrence check — re-checking a watch-item list with
+  `usage-by-app`'s proportional/presence seconds (not just `recent-apexes`
+  bytes) is still the right method; it just isn't a substitute for checking
+  what a generic-shaped asset host actually serves.
 - **2026-12-14 (#3046)** — **A `curl: (56) Recv failure: Connection reset by
   peer` on exactly one `recent-apexes` call, in an otherwise-healthy
   sequential sweep, is a single transient hiccup — check `/api/health`,
