@@ -239,7 +239,7 @@ object AppTemplatesSpec extends ZIOSpec[TestDatabase.AllRepos & EmbeddedPostgres
           "bing",
           // #3046: weekly app-catalog pass — Etsy host-set gap
           "etsy",
-          // operator request: Debian package downloads + clock sync for a kid's Linux board
+          // operator request: Debian package downloads for a kid's Linux board
           "debian",
         )
         val slugs    = templates.map(_.slug.value).toSet

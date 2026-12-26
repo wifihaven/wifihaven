@@ -27,6 +27,9 @@ icon_type: url
 # claiming it would make each time sync an app-attributed anchor, and background
 # traffic around it would spend the daily limit even with this app exempt
 # (#3083). The board's clock therefore syncs only while the profile has time.
+# apt rejects a repository index dated later than the system clock, so if the
+# clock is running slow, `apt update` can fail until the next sync. Installing
+# from package lists already on the board is not affected.
 #
 # The `debian.org` apex is left out so that the website, wiki and forums stay
 # under the profile's normal rules.
