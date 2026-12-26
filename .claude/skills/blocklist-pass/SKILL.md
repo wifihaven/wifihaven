@@ -316,6 +316,26 @@ that edit in the same PR.** If a step above is now wrong, fix the step too.
 
 ## Learnings log (newest first)
 
+- **2026-12-25** (#3081) — **When a resolved host's own CNAME target has no
+  confirmed company identity, resolving THAT domain's own DNS records (not
+  just the observed host) can surface corroborating sibling ad-infra names
+  for free.** `infmmtag.com`'s observed host CNAMEs to `admthop.com`;
+  looking up `admthop.com`'s own DNS (not just following the one CNAME
+  target) turned up `servify.castify.media` and `srt.incrementxserv.com` as
+  siblings — both ad-serving-shaped names, corroborating (not
+  independently confirming) the ad-tech classification. Cheap extra signal
+  when a candidate has no public company page.
+- **2026-12-25** (#3081) — **A batch loop printing "CURATED"/"GAP?" for a
+  dozen-plus candidates in one shot is easy to misread line-by-line when
+  scanning quickly — re-run the single-apex check in isolation
+  (`if grep -qx "$apex" ...`) before trusting a "GAP?" verdict you're about
+  to act on, especially for a short/generic-looking apex.** This pass
+  almost re-added `bluexad.ai` as a "new" ads.yml candidate (it had
+  genuinely been added two passes ago, #3017) purely from misreading a
+  batch-loop output line while skimming for `GAP?:` markers. Caught before
+  authoring by re-running the single check in isolation. Cheap insurance;
+  do it for every candidate that's about to be written to a file, not just
+  ones that feel surprising.
 - **2026-12-08** (#3031) — **The serial `/api/logs` keyword-sweep procedure
   (Step 0) can hang indefinitely in a way that looks like a slow unindexed
   scan but isn't — two separate attempts this pass stalled for 10-14+

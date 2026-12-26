@@ -1158,3 +1158,33 @@ hosts:
   # Both absent from ads-extended at the apex.
   - bluexad.ai
   - gssprt.jp
+  #
+  # traffic-driven additions (#3081): 30-day prod recent-apexes sweep across
+  # all 36 devices, 2026-12-25, plus /api/logs keyword sweeps across every
+  # category and a re-check of the existing RESIDUAL RISK watchlist (no
+  # change — loudecho.ai's Cloudflare-fronted bare apex, stickyadstv.com's
+  # cdn. host, playablefactory.app's cdn. host, and cadent.com's www. host
+  # are all still unobserved; wisprflow.ai had zero hits this window).
+  #
+  # infmmtag.com: no confirmed company identity (no company page found via
+  # websearch, registrant redacted on whois), but the self-descriptive
+  # naming ("tag" = ad tag) settles it per the inhousedsp.com (#2212) /
+  # progrtblive.com (#2759) precedent of adding on self-descriptive name +
+  # absent-from-ads-extended alone. Observed host s.upd.infmmtag.com CNAMEs
+  # to s.admthop.com, which resolves to a cluster of plain AWS EC2
+  # addresses (confirmed via the AWS ip-ranges.json service field — all
+  # tagged "AMAZON", none "CLOUDFRONT", the #2918 ranges-file technique) —
+  # dedicated compute, not a shared CDN edge. admthop.com's own DNS also
+  # chains to servify.castify.media and srt.incrementxserv.com, a cluster
+  # of ad-serving-shaped sibling names, corroborating but not
+  # independently confirmed. Absent from ads-extended at the apex.
+  #
+  # driftpixel.live: another no-confirmed-identity self-descriptive name
+  # ("pixel" = tracking pixel), with a stronger structural tell: its only
+  # observed host is sync.driftpixel.live — the "sync." cookie-sync prefix
+  # is the same ad-infra signal documented for pmbmonetize.live/
+  # contextualadv.com (#2599) and shb-sync.com. Resolves directly (no
+  # CNAME) to a Leaseweb USA dedicated address (69.147.224.24) — not a
+  # shared CDN. Absent from ads-extended at the apex.
+  - infmmtag.com
+  - driftpixel.live
