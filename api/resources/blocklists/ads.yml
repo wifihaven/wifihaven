@@ -1158,3 +1158,32 @@ hosts:
   # Both absent from ads-extended at the apex.
   - bluexad.ai
   - gssprt.jp
+  #
+  # traffic-driven additions (#3081): 30-day prod recent-apexes sweep across
+  # all 36 devices, 2026-12-25, plus /api/logs keyword sweeps across every
+  # category and a re-check of the existing RESIDUAL RISK watchlist (no
+  # change — loudecho.ai's Cloudflare-fronted bare apex, stickyadstv.com's
+  # cdn. host, playablefactory.app's cdn. host, and cadent.com's www. host
+  # are all still unobserved; wisprflow.ai had zero hits this window).
+  #
+  # driftpixel.live: no confirmed company identity (no company page found
+  # via websearch, registrant unavailable), but a stronger structural tell
+  # than a name alone: its only observed host is sync.driftpixel.live —
+  # the "sync." cookie-sync prefix is the same ad-infra signal documented
+  # for pmbmonetize.live/contextualadv.com (#2599) and shb-sync.com, on
+  # top of the self-descriptive "pixel" (= tracking pixel) name. Resolves
+  # directly (no CNAME) to a Leaseweb USA dedicated address
+  # (69.147.224.24) — not a shared CDN. The unobserved usual siblings
+  # (bare apex, www., cdn., static.) don't resolve at all, so there's no
+  # residual risk to flag. Absent from ads-extended at the apex.
+  #
+  # infmmtag.com was investigated this pass too (same self-descriptive
+  # "tag" name, dedicated AWS EC2 compute per the ip-ranges.json check,
+  # #2918 technique) but is NOT added: #2807 already held this exact apex
+  # out for low traffic and no confirmed identity, and this pass found no
+  # new independent source to reverse that — the admthop.com sibling-name
+  # cluster it resolves through is corroborating at best, not the
+  # named-source identification #2742 requires to overturn a standing
+  # hold-out. Stays held out; see evidence/multi-category-
+  # classification-3081.md.
+  - driftpixel.live

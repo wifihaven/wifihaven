@@ -195,6 +195,8 @@ object BundledBlocklistsSpec
         assertTrue(ads.contains(Hostname.unsafe("playablefactory.app"))) &&
         // traffic-driven addition pinned for presence (#3000)
         assertTrue(ads.contains(Hostname.unsafe("ads-pubsfusion.com"))) &&
+        // traffic-driven addition pinned for presence (#3081)
+        assertTrue(ads.contains(Hostname.unsafe("driftpixel.live"))) &&
         assertTrue(meta.isDefined) &&
         assertTrue(meta.exists(m => m.bundled && m.name == "Ads & Trackers"))
     },
