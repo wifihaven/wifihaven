@@ -19,20 +19,35 @@ entry in `ads.yml`/`ai.yml`.
 
 | Apex | Bytes | Hits | Observed host | Resolution | Verdict |
 |---|---|---|---|---|---|
-| infmmtag.com | 56,045 | 2 | s.upd.infmmtag.com | CNAME → s.admthop.com → plain AWS EC2 addresses (ip-ranges.json: all `AMAZON`, none `CLOUDFRONT`) | ADD — self-descriptive "tag" name, dedicated compute, absent from ads-extended |
 | driftpixel.live | 7,533 | 2 | sync.driftpixel.live | Direct A record → Leaseweb USA dedicated address (69.147.224.24) | ADD — "sync." cookie-sync prefix + "pixel" name, dedicated hosting, absent from ads-extended |
 
-Neither apex has a confirmed company identity (no company page found via
-websearch, whois registrant redacted/absent) — added per the established
+No confirmed company identity for `driftpixel.live` (no company page found
+via websearch, whois registrant unavailable), but added per the established
 inhousedsp.com (#2212) / progrtblive.com (#2759) precedent: a maximally
-self-descriptive ad-infra name, dedicated (non-CDN) hosting, and absence
-from the StevenBlack `ads-extended` feed is sufficient without a named
-company behind it.
+self-descriptive ad-infra name plus the "sync." cookie-sync subdomain
+signal (#2599), dedicated (non-CDN) hosting, and absence from the
+StevenBlack `ads-extended` feed is sufficient without a named company
+behind it. Unobserved usual siblings checked: the bare apex, `www.`,
+`cdn.` and `static.` all fail to resolve — no residual risk to flag.
 
-`admthop.com`'s own DNS (found while resolving infmmtag.com's CNAME
-target) also chains to `servify.castify.media` and `srt.incrementxserv.com`
-— a cluster of ad-serving-shaped sibling names. Corroborating, not
-independently confirmed; not added on this alone.
+## Held out — standing hold-out, no new evidence to reverse it
+
+`infmmtag.com` was investigated again this pass (same self-descriptive
+"tag" name signal, 56,045 bytes / 2 hits, observed host
+`s.upd.infmmtag.com` CNAMEs to `s.admthop.com`, which resolves to a
+cluster of plain AWS EC2 addresses — confirmed via the AWS ip-ranges.json
+service field, all tagged `AMAZON`, none `CLOUDFRONT`, the #2918
+ranges-file technique — dedicated compute, not a shared CDN edge).
+**But #2807 already held this exact apex out** ("low traffic (4–25 hits
+each), no confirmed company identity") and per the #2742 rule a standing
+hold-out needs a *named-source* identification to reverse, not the same
+category of circumstantial signal that failed to confirm it the first
+time. `admthop.com`'s own DNS also chains to `servify.castify.media` and
+`srt.incrementxserv.com` — a cluster of ad-serving-shaped sibling names —
+but that is corroborating at best, not an independent source naming who
+runs `infmmtag.com`. Stays held out for a future pass with a named
+source. (Caught by independent PR review before merge — the first draft
+of this PR added it without noting the reversal.)
 
 ## Held out — CDN/shared-infra skip (unconditional per #2823)
 
@@ -90,7 +105,7 @@ pinned-absent decisions — not re-added.
 
 ## Category results
 
-- **ads**: 2 additions (above).
+- **ads**: 1 addition (above); `infmmtag.com` stays held out (standing #2807 decision, no new evidence to reverse it).
 - **adult**: no gaps. `/api/logs` keyword sweeps (`porn`, `cam`, `xxx`,
   `xvideo`, `onlyfans`) over the trailing 30 days found only
   `www.myfreecams.com` (already curated) and unrelated false positives

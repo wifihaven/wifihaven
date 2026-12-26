@@ -316,15 +316,37 @@ that edit in the same PR.** If a step above is now wrong, fix the step too.
 
 ## Learnings log (newest first)
 
+- **2026-12-25** (#3081, independent review) — **Checking a candidate
+  against the CURRENT curated `.yml` is not enough — grep `evidence/*.md`
+  for the exact apex before adding it, even when the candidate reads as a
+  fresh, self-descriptive-name gap and even when it's absent from every
+  curated list today.** The #2756 "check evidence history before
+  re-researching" lesson was being applied only to apexes a fresh websearch
+  seemed to re-identify; this pass's first draft added `infmmtag.com` to
+  `ads.yml` on self-descriptive-name + dedicated-hosting reasoning alone,
+  without checking that #2807 had already investigated this EXACT apex and
+  explicitly held it out ("low traffic, no confirmed company identity").
+  Nothing about this pass's evidence was new or stronger than #2807's — it
+  was the same category of circumstantial signal that failed to confirm it
+  the first time — so per the #2742 rule ("a standing rejection needs
+  comparably strong NEW evidence to reverse") it should have stayed held
+  out. Caught by independent PR review, not self-review. Before writing ANY
+  candidate to a category file, grep `evidence/*.md` for the bare apex
+  string, not just the current `.yml` host list — a prior pass's
+  "HELD OUT" verdict is itself a decision that needs a *named source* to
+  overturn, and a sibling-domain DNS chain (see the entry below) is not one.
 - **2026-12-25** (#3081) — **When a resolved host's own CNAME target has no
   confirmed company identity, resolving THAT domain's own DNS records (not
   just the observed host) can surface corroborating sibling ad-infra names
-  for free.** `infmmtag.com`'s observed host CNAMEs to `admthop.com`;
-  looking up `admthop.com`'s own DNS (not just following the one CNAME
-  target) turned up `servify.castify.media` and `srt.incrementxserv.com` as
-  siblings — both ad-serving-shaped names, corroborating (not
-  independently confirming) the ad-tech classification. Cheap extra signal
-  when a candidate has no public company page.
+  for free — but a sibling-name cluster is never enough on its own to
+  settle identity, and is specifically NOT the "named source" #2742
+  requires to reverse a standing hold-out (see the entry above).**
+  `infmmtag.com`'s observed host CNAMEs to `admthop.com`; looking up
+  `admthop.com`'s own DNS (not just following the one CNAME target) turned
+  up `servify.castify.media` and `srt.incrementxserv.com` as siblings —
+  both ad-serving-shaped names, corroborating at best. Useful as one more
+  data point when a candidate has no public company page, useless as the
+  deciding signal.
 - **2026-12-25** (#3081) — **A batch loop printing "CURATED"/"GAP?" for a
   dozen-plus candidates in one shot is easy to misread line-by-line when
   scanning quickly — re-run the single-apex check in isolation
