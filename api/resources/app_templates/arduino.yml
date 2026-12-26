@@ -66,6 +66,9 @@ icon_type: url
 #   login.arduino.cc              sign-in (Arduino's own Auth0 tenant, #2754)
 #   projecthub-api.arduino.cc     Project Hub API backend (#2754)
 #   builder.arduino.cc            purpose unconfirmed; same CloudFront edge as api2 (#2754)
+#   apt-repo.arduino.cc           apt packages for the UNO Q (Linux board). Same
+#                                 Cloudflare pair as docs (104.18.12.135/104.18.13.135),
+#                                 so no new addresses enter the set
 #
 # #2754: three hosts added after the first traffic pass past this template's
 # merge (#2753) showed real hits against them:
@@ -144,3 +147,4 @@ hosts:
   - login.arduino.cc
   - projecthub-api.arduino.cc
   - builder.arduino.cc
+  - apt-repo.arduino.cc

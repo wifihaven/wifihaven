@@ -1,0 +1,38 @@
+slug: debian
+name: Debian
+icon: "https://icons.duckduckgo.com/ip3/debian.org.ico"
+icon_type: url
+# Operator request: software installs, updates and clock sync for a kid's Linux
+# board (an Arduino UNO Q running Debian 13). Meant to be ALLOWED on a profile
+# with a daily limit, so `apt install` keeps working once the time is spent. It
+# is infrastructure rather than something a kid "uses", and not a blocking or
+# time-limit target.
+#
+# Kept host-set, read off the board's own apt and systemd-timesyncd config:
+#   deb.debian.org        every Debian package, over plain HTTP. Trixie's main,
+#                         updates, backports AND security suites all point here;
+#                         security.debian.org is not configured.
+#   debian.pool.ntp.org   Debian's default time servers (0. to 3. subdomains).
+#                         While blocked, the board ran about two hours slow. The
+#                         addresses behind the pool rotate, so the name is the
+#                         only stable handle.
+#
+# deb.debian.org CNAMEs to debian.map.fastlydns.net, on Fastly's multi-tenant
+# edge (199.232.66.132 when looked up on 2026-12-26). Allowing it carves that
+# address out of the profile's blocks, so another Fastly customer answering on
+# the same address would be reachable too. www.reddit.com is also on Fastly but
+# answered on a different address (199.232.65.140) in the same lookup. Blocking
+# this app would carry the same collateral the other way: don't.
+#
+# debian.pool.ntp.org sits under `ntp.org`, which InfraHosts.suppressOnly drops
+# from presence. This entry is the more specific of the two, so on a profile
+# with this app assigned, time sync is credited to Debian instead of dropped.
+# That does not spend the daily limit unless "Counts toward daily limit" is
+# switched on for the app. The bare `ntp.org` apex is deliberately not claimed:
+# it would do the same to every other device's time sync on the profile.
+#
+# The `debian.org` apex is left out so that the website, wiki and forums stay
+# under the profile's normal rules.
+hosts:
+  - deb.debian.org
+  - debian.pool.ntp.org
