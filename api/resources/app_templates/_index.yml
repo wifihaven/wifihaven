@@ -146,3 +146,6 @@ slugs:
   # #3046: weekly app-catalog pass (see evidence/classification-3046.md) —
   # Etsy, a host-set gap found via the usage-by-app orphanHosts sweep.
   - etsy
+  # operator request: Debian package downloads for a kid's Linux
+  # board, so installs keep working after the profile's daily limit
+  - debian

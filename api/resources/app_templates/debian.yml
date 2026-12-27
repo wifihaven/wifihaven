@@ -1,0 +1,37 @@
+slug: debian
+name: Debian
+icon: "https://icons.duckduckgo.com/ip3/debian.org.ico"
+icon_type: url
+# Operator request: software installs and updates for a kid's Linux board (an
+# Arduino UNO Q running Debian 13). Meant to be ALLOWED on a profile with a daily
+# limit, so `apt install` keeps working once the time is spent. It is
+# infrastructure rather than something a kid "uses", and not a blocking or
+# time-limit target.
+#
+# Kept host-set, read off the board's own apt config:
+#   deb.debian.org        every Debian package, over plain HTTP. Trixie's main,
+#                         updates, backports AND security suites all point here;
+#                         security.debian.org is not configured.
+#
+# deb.debian.org CNAMEs to debian.map.fastlydns.net, on Fastly's multi-tenant
+# edge (199.232.66.132 when looked up on 2026-12-26). While the app is allowed,
+# the addresses the name resolved to are carved out of ALL the profile's blocks,
+# category blocklists included, not only after the daily limit. The router keeps
+# each address for up to 24 hours. Another Fastly customer answering on the same
+# address would be reachable too. www.reddit.com is also on Fastly but answered
+# on a different address (199.232.65.140) in the same lookup. Blocking this app
+# would carry the same collateral the other way: don't.
+#
+# Debian's time servers (debian.pool.ntp.org) are deliberately left out. That
+# name is more specific than the `ntp.org` entry in InfraHosts.suppressOnly, so
+# claiming it would make each time sync an app-attributed anchor, and background
+# traffic around it would spend the daily limit even with this app exempt
+# (#3083). The board's clock therefore syncs only while the profile has time.
+# apt rejects a repository index dated later than the system clock, so if the
+# clock is running slow, `apt update` can fail until the next sync. Installing
+# from package lists already on the board is not affected.
+#
+# The `debian.org` apex is left out so that the website, wiki and forums stay
+# under the profile's normal rules.
+hosts:
+  - deb.debian.org
