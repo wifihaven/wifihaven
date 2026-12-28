@@ -40,7 +40,7 @@ if [ "$found" = 0 ]; then
 fi
 
 for f in /usr/sbin/car-wifi-switch /etc/init.d/car-wifi-switch \
-         /etc/rc.d/S15car-wifi-switch /etc/crontabs/root; do
+         /etc/rc.d/S15car-wifi-switch /etc/crontabs/root /root/car-wifi-switch.log; do
   grep -qxF "$f" /etc/sysupgrade.conf || echo "$f" >> /etc/sysupgrade.conf
 done
 echo "car-wifi-switch installed for home network '$HOME_SSID'"

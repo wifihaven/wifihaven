@@ -1,18 +1,31 @@
 #!/bin/sh
-# Car Wi-Fi is on only while a phone gives the router internet (USB or
+# Car Wi-Fi is on only while a phone gives the router working internet (USB or
 # hotspot). It's off while the router is on the home Wi-Fi, and off while it
-# has no uplink at all, so phones that know the network name stay on cellular.
+# has no working internet, so phones that know the network name stay on
+# cellular. A phone link alone isn't enough: the router must reach the
+# WifiHaven API over it (any HTTP answer counts, so an API deploy doesn't).
 # Run from cron every minute with the home network's name as its argument:
 #   * * * * * /usr/sbin/car-wifi-switch 'YourNetwork'
 # Install with install-car-wifi-switch.sh; see docs/install-beryl-ax.md §4.2.
 # Switching on takes one reading; switching off
-# takes two (home) or three (no uplink), because toggling the car Wi-Fi briefly
+# takes two (home) or three (no internet), because toggling the car Wi-Fi briefly
 # drops a hotspot uplink too.
 HOME_SSID="${1:?usage: car-wifi-switch <home-ssid>}"
 APS="default_radio0 default_radio1"
 STATE="${CAR_WIFI_SWITCH_STATE:-/tmp/car-wifi-switch.state}"
+# Switches only, so it survives a power-off without wearing the flash.
+HISTORY="${CAR_WIFI_SWITCH_LOG:-/root/car-wifi-switch.log}"
+API_URL="$(uci -q get 'wifihaven.@wifihaven[0].api_url')"
+API_URL="${API_URL:-https://api.wifihaven.net}"
 
 up() { ifstatus "$1" 2>/dev/null | grep -q '"up": true'; }
+
+# Working internet: the API answered over HTTP(S), even with an error status.
+online() {
+  err=$(uclient-fetch -T 5 -O /dev/null "${API_URL%/}/api/health" 2>&1 >/dev/null) && return 0
+  case "$err" in *"HTTP error"*) return 0 ;; esac
+  return 1
+}
 
 # Only a phone counts as an uplink: USB tethering, or a Wi-Fi uplink that
 # reports a network name other than home's. A WAN cable doesn't, so the car
@@ -22,7 +35,7 @@ sta=""
 up trm_wwan && sta=$(iwinfo phy0-sta0 info 2>/dev/null | sed -n 's/.*ESSID: "\(.*\)".*/\1/p')
 if [ "$sta" = "$HOME_SSID" ]; then
   reading=home
-elif up iphonewan || up usbwan || { [ -n "$sta" ] && [ "$sta" != "unknown" ]; }; then
+elif { up iphonewan || up usbwan || { [ -n "$sta" ] && [ "$sta" != "unknown" ]; }; } && online; then
   reading=phone
 else
   reading=none
@@ -47,5 +60,8 @@ for ap in $APS; do
 done
 [ "$changed" = 1 ] || exit 0
 uci commit wireless
-logger -t car-wifi-switch "uplink $reading: car Wi-Fi $([ "$want" = 1 ] && echo off || echo on)"
+msg="uplink $reading: car Wi-Fi $([ "$want" = 1 ] && echo off || echo on)"
+logger -t car-wifi-switch "$msg"
+{ tail -n 99 "$HISTORY" 2>/dev/null; echo "$(date '+%Y-%m-%d %H:%M:%S') $msg${sta:+ (Wi-Fi uplink: $sta)}"; } > "$HISTORY.new" &&
+  mv "$HISTORY.new" "$HISTORY"
 wifi reload
