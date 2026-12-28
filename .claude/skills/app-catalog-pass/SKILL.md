@@ -262,6 +262,50 @@ above is now wrong, fix the step too — don't just log around it.
 
 ## Learnings log (newest first)
 
+- **2026-12-28 (#3085)** — **A tenant-specific-looking subdomain of a shared
+  backend-as-a-service platform (Azure Front Door) is the SAME trap as the
+  Follett Destiny / `*.cloudfunctions.net` lesson, confirmed on a third
+  platform: Microsoft PlayFab.** Minecraft Bedrock's own title-ID subdomain
+  (`20ca2.playfabapi.com`, title `20CA2`) looked like dedicated per-title
+  infra and had real bytes (80.7 MB/3 hits over 30d) behind it — a plausible
+  `minecraft.yml` host-set gap. Querying a **fabricated** title ID
+  (`6195.playfabapi.com`, `titleid.playfabapi.com`) resolved through the
+  identical Azure Front Door backend name to the same address pool,
+  confirming the title ID disambiguates the tenant at the application layer
+  only — the address pool underneath is shared by every PlayFab-powered
+  game, exactly the Follett `*.azurefd.net` class (#3010), not a dedicated
+  host. **The reusable check: resolve a hostname that CANNOT be the real
+  vendor's own (a made-up ID, a random subdomain) on the same pattern — if it
+  lands on the same backend, the "unique-looking" part of the real hostname
+  is a tenant selector, not evidence of dedicated infra.** Separately, the
+  bulk of this cluster's bytes (the 80.7 MB) was a one-time catalog/content
+  download (3 hits total) with only 108 proportional seconds across the
+  whole week in the time-weighted `orphanHosts` sweep — the
+  bytes-without-sustained-engagement shape (#2740/#3015) independently says
+  skip even before the shared-platform check. Both reasons point the same
+  way here, but don't assume they always will: check volume and platform
+  risk separately.
+- **2026-12-28 (#3085)** — **The `<title>[^<]*</title>` regex false-positive
+  trap (#3019, Codecademy's SVG icon labels) recurred on a THIRD,
+  completely unrelated brand** (`us.koala.com`, a furniture e-commerce
+  site — the regex matched inline payment-icon SVG labels
+  `<title id="pi-amazon">Amazon</title>` etc. before the real title). Three
+  recurrences across three passes means this isn't a one-off: **default to
+  checking `<meta property="og:title">` or `<meta name="description">`
+  first for any ambiguous candidate**, falling back to a title grep only
+  when meta tags are absent — don't lead with the naive regex and hope it
+  didn't hit an SVG.
+- **2026-12-28 (#3085)** — Clean no-op pass otherwise: every top-byte apex
+  and every time-weighted `orphanHosts` entry across the three kid profiles
+  mapped to platform infra, ad-tech, analytics/telemetry SaaS, an
+  already-templated app, or a watch-item/exclusion an existing template's
+  comment already names. The three LEGO watch-items `lego.yml` already
+  tracks (`identity.lego.com`, `external.bilbo.lego.com`, new this pass:
+  `smartplay.lego.com`) stayed at 1-2 days of recurrence and under 15
+  minutes/week each — still below the bar that `kids.lego.com` cleared at
+  #3079. See `evidence/classification-3085.md` for the full candidate list
+  and dispositions, including a flagged-but-out-of-scope ad-tech pair
+  (`anon1/anon2.gt162037.com`) for the separate blocklist-pass process.
 - **2026-12-21 (#3079)** — **A same-brand-family cluster that all shows up on
   the exact same single day, with near-identical durations and zero
   repetition on other days, is a shape worth distrusting before templating
