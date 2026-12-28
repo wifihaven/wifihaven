@@ -262,47 +262,71 @@ above is now wrong, fix the step too — don't just log around it.
 
 ## Learnings log (newest first)
 
-- **2026-12-28 (#3085)** — **A tenant-specific-looking subdomain of a shared
-  backend-as-a-service platform (Azure Front Door) is the SAME trap as the
-  Follett Destiny / `*.cloudfunctions.net` lesson, confirmed on a third
-  platform: Microsoft PlayFab.** Minecraft Bedrock's own title-ID subdomain
-  (`20ca2.playfabapi.com`, title `20CA2`) looked like dedicated per-title
-  infra and had real bytes (80.7 MB/3 hits over 30d) behind it — a plausible
-  `minecraft.yml` host-set gap. Querying a **fabricated** title ID
-  (`6195.playfabapi.com`, `titleid.playfabapi.com`) resolved through the
-  identical Azure Front Door backend name to the same address pool,
-  confirming the title ID disambiguates the tenant at the application layer
-  only — the address pool underneath is shared by every PlayFab-powered
-  game, exactly the Follett `*.azurefd.net` class (#3010), not a dedicated
-  host. **The reusable check: resolve a hostname that CANNOT be the real
-  vendor's own (a made-up ID, a random subdomain) on the same pattern — if it
-  lands on the same backend, the "unique-looking" part of the real hostname
-  is a tenant selector, not evidence of dedicated infra.** Separately, the
-  bulk of this cluster's bytes (the 80.7 MB) was a one-time catalog/content
-  download (3 hits total) with only 108 proportional seconds across the
-  whole week in the time-weighted `orphanHosts` sweep — the
-  bytes-without-sustained-engagement shape (#2740/#3015) independently says
-  skip even before the shared-platform check. Both reasons point the same
-  way here, but don't assume they always will: check volume and platform
-  risk separately.
+- **2026-12-28 (#3085)** — **CORRECTED, caught by independent PR review: a
+  write-up that doesn't check an existing template's own comment first can
+  re-derive a decision that's already there, and overstate what's new about
+  it.** `minecraft.yml:24-26` already excludes `playfabapi.com` by name
+  ("a Microsoft game backend used by many unrelated games") when
+  `minecrafteduservices.com` was added at #2962, and `minecraft.yml:17-19`
+  already documents that the template's OWN kept hosts
+  (`login.minecrafteduservices.com`, `minecraft.net`,
+  `api.minecraftservices.com`) sit on the identical `150.171.109.x` Azure
+  Front Door pool. So `20ca2.playfabapi.com` was never an open question —
+  it's the template's existing, named exclusion, and the real reason is
+  that the hostname is shared with OTHER GAMES, not that the pool itself is
+  disqualifying (the pool can't be disqualifying on its own: this app's own
+  core hosts already sit on it). The one thing this pass added to that
+  existing call: confirming it by resolving a **fabricated** title ID
+  (`6195.playfabapi.com`, `titleid.playfabapi.com`) through the identical
+  Azure Front Door backend name as the real `20ca2.` — showing the title ID
+  disambiguates the tenant at the application layer only, not the address
+  pool underneath, which is the Follett `*.azurefd.net` class (#3010).
+  **Reusable check for a tenant-ID-shaped hostname on a BaaS platform:
+  resolve a hostname that cannot be the real vendor's own (a made-up ID) on
+  the same pattern — if it lands on the same backend, the "unique-looking"
+  part of the real hostname is a tenant selector, not dedicated infra.**
+  Separately, and independently of the shared-platform question, the bulk
+  of this cluster's bytes (80.7 MB) was a one-time catalog/content download
+  (3 hits total) with only 108 proportional seconds across the whole week
+  in the time-weighted `orphanHosts` sweep — the
+  bytes-without-sustained-engagement shape (#2740/#3015) says skip on
+  volume alone too. **Before writing up a shared-platform exclusion as a
+  finding, grep the already-templated app's own file for the candidate
+  hostname first** — it may already be there, decided, with its own reason
+  stated.
+- **2026-12-28 (#3085)** — **CORRECTED, same review pass: don't re-classify
+  an already-flagged "UNVERIFIED, do not re-classify from the name alone"
+  host from its name.** `ads.yml:275` and `:368` already hold
+  `gt162037.com` out as unverified ad-tech with an explicit instruction not
+  to re-derive its classification from the name — this pass's first draft
+  of the evidence doc called `anon1/anon2.gt162037.com` "a third-party
+  tracking/fingerprinting beacon" based on the "anon" naming, exactly the
+  thing that instruction forbids. The correct move when a host is already a
+  named UNVERIFIED watch-item elsewhere in the catalog is to say so and
+  defer to that pass's own verification step, not write a fresh classification
+  on sight.
 - **2026-12-28 (#3085)** — **The `<title>[^<]*</title>` regex false-positive
-  trap (#3019, Codecademy's SVG icon labels) recurred on a THIRD,
+  trap (#3019, Codecademy's SVG icon labels) recurred on a SECOND,
   completely unrelated brand** (`us.koala.com`, a furniture e-commerce
   site — the regex matched inline payment-icon SVG labels
-  `<title id="pi-amazon">Amazon</title>` etc. before the real title). Three
-  recurrences across three passes means this isn't a one-off: **default to
-  checking `<meta property="og:title">` or `<meta name="description">`
-  first for any ambiguous candidate**, falling back to a title grep only
-  when meta tags are absent — don't lead with the naive regex and hope it
-  didn't hit an SVG.
+  `<title id="pi-amazon">Amazon</title>` etc. before the real title). Two
+  recurrences across two passes is enough to change the default: **check
+  `<meta property="og:title">` or `<meta name="description">` first for any
+  ambiguous candidate**, falling back to a title grep only when meta tags
+  are absent — don't lead with the naive regex and hope it didn't hit an
+  SVG.
 - **2026-12-28 (#3085)** — Clean no-op pass otherwise: every top-byte apex
   and every time-weighted `orphanHosts` entry across the three kid profiles
   mapped to platform infra, ad-tech, analytics/telemetry SaaS, an
   already-templated app, or a watch-item/exclusion an existing template's
-  comment already names. The three LEGO watch-items `lego.yml` already
-  tracks (`identity.lego.com`, `external.bilbo.lego.com`, new this pass:
-  `smartplay.lego.com`) stayed at 1-2 days of recurrence and under 15
-  minutes/week each — still below the bar that `kids.lego.com` cleared at
+  comment already names. `lego.yml`'s own comment already tracks
+  `identity.lego.com`, `avatar.lego.com` and `play.lego.com` as watch-items;
+  this pass reconfirmed `identity.lego.com` still thin (2 of 7 days) and
+  found two genuinely NEW low-volume candidates not previously named in
+  that file — `external.bilbo.lego.com` and `smartplay.lego.com` — both at
+  1-2 days of recurrence and under 15 minutes/week, so added to the
+  watch-item set rather than templated. Still below the bar that
+  `kids.lego.com` cleared at
   #3079. See `evidence/classification-3085.md` for the full candidate list
   and dispositions, including a flagged-but-out-of-scope ad-tech pair
   (`anon1/anon2.gt162037.com`) for the separate blocklist-pass process.

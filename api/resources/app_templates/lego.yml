@@ -111,6 +111,17 @@ icon_type: url
 # recurred this pass, at higher volume, but is excluded — see above. A
 # Minecraft Bedrock "Featured Servers" cluster was also checked and left
 # untemplated; see evidence/classification-3079.md and SKILL.md.)
+#
+# #3085 (2026-12-28 weekly app-catalog pass): identity.lego.com rechecked,
+# still thin (2 of 7 days, 809s/week) — left as a watch-item. Two NEW
+# candidates found this pass, not previously named above, both also left as
+# watch-items (re-check next pass if volume grows):
+#   external.bilbo.lego.com — 2 of 7 days, 766s/week. AWS-hosted, answers
+#   `{"detail":"Not Found"}` at the root; "bilbo" reads as an internal
+#   LEGO API/config codename, same shape as the already-excluded
+#   `prod.lake-router.legogroup.io` (infra, not content).
+#   smartplay.lego.com — 1 of 7 days, 60s. Not yet investigated past a DNS
+#   hit; too thin this pass to be worth a fetch.
 hosts:
   - cobuild.i.lego.com
   - dbix.i.lego.com
