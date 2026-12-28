@@ -347,9 +347,10 @@ Two things handle this:
    `/root/car-wifi-switch.log`, which keeps the last 100 and survives the car
    turning off, so you can check after a drive what happened.
 
-   An iPhone stops showing its hotspot to other devices a short while after its
-   Personal Hotspot screen is closed, so the router may not find it. USB is the
-   reliable choice in the car, and it charges the phone too.
+   In the car, connect the phone by USB when you can. A hotspot uplink depends
+   on the router finding and joining the phone's Wi-Fi each time; Apple's
+   instructions for joining a hotspot say to stay on the Personal Hotspot screen
+   until the other device connects. USB doesn't, and it charges the phone too.
 
 The car router's Wi-Fi uplink has its own MAC address, so your home router sees
 it as a new device the first time it connects. Under a `block` household policy
