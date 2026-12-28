@@ -21,7 +21,7 @@ API_URL="${API_URL:-https://api.wifihaven.net}"
 
 up() { ifstatus "$1" 2>/dev/null | grep -q '"up": true'; }
 
-history() {
+record() {
   { tail -n 99 "$HISTORY" 2>/dev/null; echo "$(date '+%Y-%m-%d %H:%M:%S') $1"; } > "$HISTORY.new" &&
     mv "$HISTORY.new" "$HISTORY"
 }
@@ -54,8 +54,8 @@ read -r last count 2>/dev/null < "$STATE"
 echo "$reading $count" > "$STATE"
 if [ "$count" = 1 ]; then
   case "$reading" in
-    offline) history "phone link but no internet${sta:+ (Wi-Fi uplink: $sta)}: $(echo "$err" | tr '\n' ' ')" ;;
-    *) history "uplink $reading${sta:+ (Wi-Fi uplink: $sta)}" ;;
+    offline) record "phone link but no internet${sta:+ (Wi-Fi uplink: $sta)}: $(echo "$err" | tr '\n' ' ')" ;;
+    *) record "uplink $reading${sta:+ (Wi-Fi uplink: $sta)}" ;;
   esac
 fi
 case "$reading" in
@@ -75,5 +75,5 @@ done
 uci commit wireless
 msg="uplink $reading: car Wi-Fi $([ "$want" = 1 ] && echo off || echo on)"
 logger -t car-wifi-switch "$msg"
-history "$msg"
+record "$msg"
 wifi reload
