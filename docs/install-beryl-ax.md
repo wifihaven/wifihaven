@@ -344,13 +344,14 @@ Two things handle this:
    The car's Wi-Fi comes on within about a minute of a phone giving the router
    internet. It goes off about two minutes after the router joins the home
    Wi-Fi, or three minutes after it loses internet. Each switch is written to
-   `/root/car-wifi-switch.log`, which keeps the last 100 and survives the car
+   `/root/car-wifi-switch.log`, which keeps the last 100 lines and survives the car
    turning off, so you can check after a drive what happened.
 
    In the car, connect the phone by USB when you can. A hotspot uplink depends
    on the router finding and joining the phone's Wi-Fi each time; Apple's
    instructions for joining a hotspot say to stay on the Personal Hotspot screen
-   until the other device connects. USB doesn't, and it charges the phone too.
+   until the other device connects. USB doesn't depend on either, and it charges
+   the phone too.
 
 The car router's Wi-Fi uplink has its own MAC address, so your home router sees
 it as a new device the first time it connects. Under a `block` household policy
@@ -368,7 +369,7 @@ router's Wi-Fi off. The phone and no-uplink cases are covered by
 [`car-wifi-switch.test.sh`](../openwrt/travel-router/car-wifi-switch.test.sh),
 which runs the script against stubbed OpenWrt commands; the switching itself
 was tested at home with an earlier version of the script. On the first drive,
-with an earlier version that treated any network route as internet, the car
+with an earlier version that treated any default route as internet, the car
 Wi-Fi was on but the router never got online; that's why the script now checks
 for working internet. Turning the car Wi-Fi on with a working phone
 uplink hasn't been tested in the car yet.
