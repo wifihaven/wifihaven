@@ -150,6 +150,16 @@ rm -f "${CAR_WIFI_SWITCH_LOG}"; reset 1 "none 1"
 STUB_UP="iphonewan" run
 check "a switch is recorded in the history file" "$(grep -c 'car Wi-Fi on' "${CAR_WIFI_SWITCH_LOG}")" 1
 
+rm -f "${CAR_WIFI_SWITCH_LOG}"; reset 1 "none 5"
+STUB_UP="trm_wwan" STUB_SSID="Phone Hotspot" STUB_NET=down run
+check "a phone link with no internet is recorded even with no switch" "$(grep -c 'no internet.*Phone Hotspot.*Connection error' "${CAR_WIFI_SWITCH_LOG}")" 1
+STUB_UP="trm_wwan" STUB_SSID="Phone Hotspot" STUB_NET=down run
+check "  but only once while it stays that way" "$(wc -l < "${CAR_WIFI_SWITCH_LOG}" | tr -d ' ')" 1
+
+seq 1 150 > "${CAR_WIFI_SWITCH_LOG}"; reset 1 "none 5"
+STUB_UP="iphonewan" run
+check "the history keeps the last 100 lines" "$(wc -l < "${CAR_WIFI_SWITCH_LOG}" | tr -d ' ')" 100
+
 reset 1 "none 5"
 run
 check "no change, no reload" "$(reloads)" 0
