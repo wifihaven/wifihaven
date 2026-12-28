@@ -343,9 +343,9 @@ Two things handle this:
 
    The car's Wi-Fi comes on within about a minute of a phone giving the router
    internet. It goes off about two minutes after the router joins the home
-   Wi-Fi, or three minutes after it loses internet. Each switch, and each change in
-   what the router sees (no uplink, a phone with or without internet, the home
-   Wi-Fi), is written to `/root/car-wifi-switch.log`. It keeps the last 100
+   Wi-Fi, or three minutes after the router loses internet. Each switch
+   and each change in what the router sees (no uplink, a phone with or without
+   internet, the home Wi-Fi) is written to `/root/car-wifi-switch.log`. It keeps the last 100
    lines and survives the car turning off, so you can check after a drive what
    happened. A self-hosted install needs an API address that's reachable from
    the internet, because the check goes through the phone.
