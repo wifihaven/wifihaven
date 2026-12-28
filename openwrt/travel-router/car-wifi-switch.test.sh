@@ -29,6 +29,18 @@ case "$1" in
   commit) ;;
 esac
 STUB
+# STUB_NET: ok (the probe gets a 200), http (any HTTP error status, e.g. a 503
+# during an API deploy: still internet), down (no connection at all).
+cat > "${TMP}/bin/uclient-fetch" <<'STUB'
+#!/bin/sh
+for a in "$@"; do last="$a"; done
+echo "$last" >> "$STUB_PROBES"
+case "${STUB_NET:-ok}" in
+  ok) exit 0 ;;
+  http) echo "HTTP error 503" >&2; exit 8 ;;
+  *) echo "Connection error: Network unreachable" >&2; exit 4 ;;
+esac
+STUB
 cat > "${TMP}/bin/logger" <<'STUB'
 #!/bin/sh
 echo "$*" >> "$STUB_LOG"
@@ -47,7 +59,9 @@ chmod +x "${TMP}"/bin/*
 
 export PATH="${TMP}/bin:${PATH}"
 export STUB_UCI="${TMP}/uci" STUB_LOG="${TMP}/log"
-export CAR_WIFI_SWITCH_STATE="${TMP}/state"
+export CAR_WIFI_SWITCH_STATE="${TMP}/state" CAR_WIFI_SWITCH_LOG="${TMP}/history"
+export STUB_PROBES="${TMP}/probes"
+printf '%s' 'https://api.example.test' > "${STUB_UCI}/wifihaven.@wifihaven[0].api_url"
 
 PASS=0; FAIL=0
 check() {
@@ -105,6 +119,36 @@ check "first run after boot with no uplink turns it off at once" "$(disabled)" 1
 reset 1 "none 5"
 STUB_UP="trm_wwan" run
 check "a Wi-Fi uplink with no readable network name is not a phone" "$(disabled)" 1
+
+reset 1 "none 1"
+STUB_UP="trm_wwan" STUB_SSID="Phone Hotspot" STUB_NET=down run
+check "a hotspot with no internet doesn't turn the car Wi-Fi on" "$(disabled)" 1
+
+reset 1 "none 1"
+STUB_UP="iphonewan" STUB_NET=down run
+check "a USB phone with no internet doesn't either" "$(disabled)" 1
+
+reset 0 "phone 4"
+for _ in 1 2; do STUB_UP="trm_wwan" STUB_SSID="Phone Hotspot" STUB_NET=down run; done
+check "losing internet on the hotspot: still on after two readings" "$(disabled)" 0
+STUB_UP="trm_wwan" STUB_SSID="Phone Hotspot" STUB_NET=down run
+check "  and off at the third" "$(disabled)" 1
+
+reset 1 "none 1"
+STUB_UP="iphonewan" STUB_NET=http run
+check "an HTTP error from the API still counts as internet" "$(disabled)" 0
+
+rm -f "${STUB_PROBES}"; reset 1 "none 1"
+STUB_UP="iphonewan" run
+check "the probe goes to the agent's API health endpoint" "$(tail -1 "${STUB_PROBES}")" "https://api.example.test/api/health"
+
+rm -f "${STUB_PROBES}"; reset 1 "none 5"
+run
+check "no phone uplink, no probe" "$( [ -f "${STUB_PROBES}" ] && echo probed || echo none)" none
+
+rm -f "${CAR_WIFI_SWITCH_LOG}"; reset 1 "none 1"
+STUB_UP="iphonewan" run
+check "a switch is recorded in the history file" "$(grep -c 'car Wi-Fi on' "${CAR_WIFI_SWITCH_LOG}")" 1
 
 reset 1 "none 5"
 run
