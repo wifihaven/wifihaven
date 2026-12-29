@@ -1213,21 +1213,19 @@ hosts:
   # apex and at both observed subdomains.
   - dsp-se.com
   #
-  # petametrics.com: /api/logs returned zero rows over a 90-day window
-  # despite 3 hits/167,590 bytes in the 30-day recent-apexes aggregate (the
-  # #2823 surface-disagreement pattern — recent-apexes is apex-level and
-  # doesn't say which host was actually hit). The apex and four subdomains
-  # (api./cdn./query./query1./query-us-east1.) are all listed in the
-  # ads-extended feed — external corroboration this is real tracking infra,
-  # same #2503 tie-breaker precedent. api./query./query1./query-us-east1.
-  # resolve to dedicated GCP addresses (35.190.x/35.197.x/35.201.x/35.230.x,
-  # same "dedicated compute" class as dsp-se.com above), but cdn.
-  # resolves onto Cloudflare (104.20.33.202/172.66.169.96). cdn. was never
-  # itself observed in our traffic (per the zero /api/logs rows above), so
-  # per Step 2.3 this is an unobserved-sibling CDN answer, not an
-  # observed-host one — added, not skipped, with the risk flagged below.
-  # RESIDUAL RISK: cdn.petametrics.com resolves onto shared Cloudflare
-  # edges. If it is ever observed in traffic (re-run the Step 2.4 check
-  # each pass), remove this entry and pin its absence, same as the
-  # bttrack.com precedent (#2911/#3031).
-  - petametrics.com
+  # petametrics.com was investigated and held out (not added): /api/logs
+  # returned zero rows over a 90-day window despite 3 hits/167,590 bytes in
+  # the 30-day recent-apexes aggregate (the #2823 surface-disagreement
+  # pattern), so it is unknown which host actually received that traffic.
+  # The apex and four subdomains (api./cdn./query./query1./query-us-east1.)
+  # are all listed in the ads-extended feed — external corroboration this
+  # is real tracking infra (#2503 tie-breaker precedent) — but BOTH
+  # candidate hosts are on shared infra: the bare apex resolves to 7
+  # rotating addresses in AWS's S3 pool (16.15.0.0/21, 52.219.x — a shared
+  # object-storage endpoint, same collateral class as a CDN), and
+  # cdn.petametrics.com resolves onto Cloudflare (104.20.33.202/
+  # 172.66.169.96). api./query./query1./query-us-east1. are on dedicated
+  # GCP addresses, but with no confirmed attribution of the 3 observed
+  # hits to any specific host, there is no clean path to add this apex.
+  # Pinned absent in BundledBlocklistsSpec. See
+  # evidence/multi-category-classification-3087.md.

@@ -21,36 +21,36 @@ covered.
 | playablefactory.app | cdn.playablefactory.app (CloudFront) | No — zero rows |
 | cadent.com | www.cadent.com (Webflow) | No — zero rows |
 
-## Added to ads.yml
+## Added
 
-| Apex | Bytes | Hits | Observed hosts | Resolution | Verdict |
-|---|---|---|---|---|---|
-| dsp-se.com | 186,770 | 10 | track.dsp-se.com, static.dsp-se.com | 35.208.75.45, 34.111.60.239 — disjoint from the 142.250.x/172.217.x/173.194.x blocks google.com/gstatic.com themselves answer on, i.e. a GCP customer-LB range, not Google's shared GFE pool | ADD — self-descriptive "DSP" name, registered 2026-12-03 (26 days old), privacy-redacted JP registrant, dedicated GCP compute, absent from ads-extended |
-| petametrics.com | 167,590 | 3 (recent-apexes only — zero `/api/logs` rows over 90 days, the #2823 surface-disagreement pattern; host-level attribution unknown) | api./cdn./query./query1./query-us-east1. (all five listed in the ads-extended feed, none directly observed in our own traffic) | api./query./query1./query-us-east1. → dedicated GCP (35.190.x/35.197.x/35.201.x/35.230.x); cdn. → Cloudflare (104.20.33.202/172.66.169.96) | ADD with RESIDUAL RISK — ads-extended feed corroboration (#2503 precedent) plus dedicated hosting on 4 of 5 known subdomains; `cdn.` was never observed in our traffic, so per Step 2.3 this is an unobserved-sibling CDN answer (flag, don't skip), not an observed-host one |
+| Apex | List | Bytes | Hits | Observed host(s) | Resolution | Verdict |
+|---|---|---|---|---|---|---|
+| dsp-se.com | ads | 186,770 | 10 | track.dsp-se.com, static.dsp-se.com | 35.208.75.45, 34.111.60.239 — disjoint from the 142.250.x/172.217.x/173.194.x blocks google.com/gstatic.com themselves answer on, i.e. a GCP customer-LB range, not Google's shared GFE pool | ADD — self-descriptive "DSP" name, registered 2026-12-03 (26 days old), privacy-redacted JP registrant, dedicated GCP compute, absent from ads-extended |
+| playhive.com | games | — | — | nethernet.playhive.com (The Hive — Minecraft Bedrock minigame network) | CNAME → ember.hivebedrock.cloud, 109.224.231.202 — dedicated | ADD with RESIDUAL RISK — the only observed host is dedicated, but the bare apex itself (never observed) resolves to Cloudflare (104.21.72.240/172.67.155.232); same shape as the standing `loudecho.ai` entry (#2918) |
 
 `dsp-se.com`'s bare apex does not resolve; no residual risk to flag there.
 
-## Held out — CDN/shared-infra skip (unconditional per #2823)
+## Held out — shared infra, no path to a clean add
 
-| Apex | Category sweep | Observed/checked host | Resolution | Skip reason |
+| Apex | Category sweep | Observed/checked host | Resolution | Reason |
 |---|---|---|---|---|
 | quantummetric.com | ads (`metric`) | cdn.quantummetric.com (directly observed) | 104.20.36.39 / 172.66.150.204 | Cloudflare (ingest./ingesteu. hosts are clean dedicated GCP, but the observed cdn. host poisons the apex) |
 | dotmetrics.net | ads (`metric`) | uk-script.dotmetrics.net (directly observed) | CNAME → CloudFront (d1gzewjq6luteh.cloudfront.net) | CloudFront |
+| petametrics.com | ads (`metric`) | unknown — 3 hits/167,590 bytes in recent-apexes, zero `/api/logs` rows over 90 days (#2823 surface disagreement); no host-level attribution possible | bare apex → 7 rotating AWS addresses in 16.15.0.0/21 + 52.219.x, tagged `S3` in `ip-ranges.json` (a shared object-storage endpoint pool); cdn. → Cloudflare (104.20.33.202/172.66.169.96); api./query./query1./query-us-east1. → dedicated GCP | Held out: both the bare apex (shared S3 pool) and its `cdn.` sibling are on shared infra, and with the observed hits unattributed there is no confirmed-dedicated host to add on. Externally corroborated as real tracking infra (listed at the apex + 4 subdomains in ads-extended, the #2503 tie-breaker precedent) but that doesn't resolve which host is safe. |
 | terafab.ai | ai (`.ai` sweep) | terafab.ai (bare apex is the only observed host) | 172.67.129.98 / 104.21.1.136 | Cloudflare — apex itself is CDN-fronted, and it's also the one actually observed |
 | arkhitek.ai | ai (`.ai` sweep) | cdn.arkhitek.ai (directly observed) | CNAME → DigitalOcean Spaces CDN, resolves Cloudflare (104.18.42.227 / 172.64.145.29) | Cloudflare + DO Spaces (both shared multi-tenant) |
 | ac-players.com | games (`play` sweep) | www.ac-players.com (directly observed) | CNAME → Azure Front Door (afd-ac-acplayers-prod-...azurefd.net) | Azure Front Door |
-| playhive.com | games (`play` sweep) | playhive.com (bare apex — never itself observed; the observed host, `nethernet.playhive.com`, is clean, on dedicated `hivebedrock.cloud` infra) | 104.21.72.240 / 172.67.155.232 | Cloudflare. Per the amended Step 2.3 rule (this pass), a CDN answer on the bare apex is an unconditional skip even when the apex itself was never the observed host — the curated entry IS the apex, so this is an immediate risk, not a speculative one the way a `cdn.`/`static.` sibling's unobserved CDN answer would be (contrast with `petametrics.com` above). |
 
-`quantummetric.com`'s/`dotmetrics.net`'s/`arkhitek.ai`'s/`ac-players.com`'s
-skip reasons differ from `petametrics.com`'s/`playhive.com`'s in one
-respect worth being explicit about: the first four were disqualified by a
-host **actually observed** in our own traffic answering on a shared CDN —
-the strongest form of the rule. `playhive.com` is disqualified on the
-*apex itself* resolving to a CDN regardless of observation (the amended
-rule above). `petametrics.com` is the one case this pass that is **not**
-disqualified: its CDN-fronted host (`cdn.`) is a sibling, not the apex,
-and was never observed in our traffic at all — so it's added with the
-risk flagged, not skipped.
+Note on `playhive.com` vs this table: an unobserved CDN answer on the bare
+apex is treated identically to one on any other sibling (`cdn.`/`static.`)
+— it's a RESIDUAL RISK note on the add, not grounds to skip, per Step 2.3
+as written and the standing `loudecho.ai` precedent. A first draft of this
+pass invented a stricter "apex is special" rule and wrongly skipped
+`playhive.com` on it; independent review caught that the rule has no basis
+in how enforcement actually works (nftset only arms on a name a device
+actually queries, apex or subdomain alike) and that it was applied
+inconsistently against `petametrics.com` in the same draft. Fixed by
+reverting to the uniform rule; see the SKILL.md Step 2.3 diff.
 
 ## Held out — unconfirmed identity, no new evidence to reverse any standing hold
 
@@ -101,11 +101,10 @@ history as a removal and a held-out BT-tracker decoy, respectively).
 
 ## Category results
 
-- **ads**: 2 additions (`dsp-se.com`; `petametrics.com` with a RESIDUAL
-  RISK note on its `cdn.` sibling); `quantummetric.com`, `dotmetrics.net`
-  held out (CDN-fronted on the observed host); `ad-score.com`,
-  `infmmtag.com`, `syncingbridge.com`, `adaraanalytics.com` held out
-  (unconfirmed identity).
+- **ads**: 1 addition (`dsp-se.com`); `quantummetric.com`, `dotmetrics.net`,
+  `petametrics.com` held out (shared infra, no clean host to add on);
+  `ad-score.com`, `infmmtag.com`, `syncingbridge.com`, `adaraanalytics.com`
+  held out (unconfirmed identity).
 - **adult**: no gaps. Keyword sweep (`porn`, `xxx`, `cam`, `xvideo`,
   `onlyfans`) over the uncovered apex list found nothing new.
 - **ai**: no gaps. `terafab.ai`/`arkhitek.ai` held out (CDN-fronted); all
@@ -115,9 +114,10 @@ history as a removal and a held-out BT-tracker decoy, respectively).
   `jetbrains.ai`, `dxtech.ai`, `wknd.ai`).
 - **gambling**: no gaps. `betgenius.com` remains held out per #3081
   (Akamai + collateral risk).
-- **games**: no gaps. `abi-games.com`/`abigames.com.vn` remain held out
-  per #3081 (Cloudflare). `playfab.com`/`playfabapi.com` dual-use SDK;
-  `ac-players.com`/`playhive.com` CDN-fronted; `arcadeitalia.net`/
-  `milehigharcade.com` out of category scope.
+- **games**: 1 addition (`playhive.com`, with a RESIDUAL RISK note).
+  `abi-games.com`/`abigames.com.vn` remain held out per #3081
+  (Cloudflare). `playfab.com`/`playfabapi.com` dual-use SDK;
+  `ac-players.com` CDN-fronted; `arcadeitalia.net`/`milehigharcade.com`
+  out of category scope.
 - **social-media**: no gaps. `freshchat.com` is a false positive
   (customer-support chat widget, not a social network).
