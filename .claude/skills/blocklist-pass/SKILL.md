@@ -316,6 +316,52 @@ that edit in the same PR.** If a step above is now wrong, fix the step too.
 
 ## Learnings log (newest first)
 
+- **2026-12-29** (#3087) — **A candidate's own apex can be the CDN-fronted
+  host, not just an unobserved sibling — when that happens there is no
+  "clean observed host" to fall back on, because the entry you'd write IS
+  that apex.** `playhive.com`'s only non-Cloudflare-fronted signal was its
+  observed `nethernet.playhive.com` host (clean, on dedicated
+  `hivebedrock.cloud` infra) — but the bare apex itself resolves to
+  Cloudflare (104.21.x/172.67.x), and the curated entry is always the apex,
+  never the subdomain. Same for `terafab.ai`, where the bare apex was also
+  the *only* observed host, on Cloudflare. Check the apex's own resolution
+  first, before getting to siblings — a clean subdomain doesn't rescue an
+  apex that's itself CDN-fronted.
+- **2026-12-29** (#3087) — **External corroboration from the StevenBlack
+  `ads-extended` feed (apex *and* multiple subdomains listed) is not a
+  reason to skip the Step 2.3 CDN check on whichever of those subdomains is
+  the "usual" one (`cdn.`) — it only tells you the apex is genuine tracking
+  infra, not that it's safe to curate.** `petametrics.com` is listed at the
+  apex plus `api.`/`cdn.`/`query.`/`query1.`/`query-us-east1.` in
+  ads-extended — strong corroboration it's real ad/tracking infra, consistent
+  with the #2503 "feed membership as a tie-breaker for low-evidence
+  candidates" precedent. But `cdn.petametrics.com` CNAMEs onto Cloudflare,
+  and that's the same bttrack.com/skmads.com shape: one CDN-fronted sibling
+  poisons the whole apex entry regardless of how solid the identity
+  evidence is. Feed corroboration answers "is this real ad infra," never
+  "is this safe to block at the apex."
+- **2026-12-29** (#3087) — **A travel/data-broker-shaped candidate whose
+  name closely resembles a well-known company (`adaraanalytics.com` vs.
+  the real Adara, now part of RateGain) is worth one extra check beyond the
+  usual websearch: the real company's own site/blog sometimes publishes an
+  explicit list of its only official domains.** Adara's blog states its
+  domains are limited to `adara.com` and `rategain.com` — `adaraanalytics.com`
+  isn't on that list, which is stronger counter-evidence than an ordinary
+  "couldn't confirm" miss. When a brand explicitly disclaims unofficial
+  domains, treat that as a reason to hold out, not just an absence of
+  confirmation.
+- **2026-12-29** (#3087) — **A hobbyist reference/database site for a game
+  genre (ROM metadata, emulation-dependency lookups) and a local business's
+  own marketing site for physical arcade-machine rentals are both outside
+  `games.yml`'s scope even though both keyword-match `arcade`/`play` —
+  neither is a game, a game platform, or a storefront; one is a MAME
+  reference tool for cabinet hobbyists (`arcadeitalia.net`) and the other
+  is a Denver route-operator's corporate site with zero online game content
+  (`milehigharcade.com`).** The category is things a household blocks to
+  limit *playing* games, not every site a games-shaped keyword happens to
+  match. Same discipline as the standing educational-games exclusion
+  (prodigygame/mathplayground/arcademics, #2212) applied to a fresh pair of
+  false-positive shapes.
 - **2026-12-25** (#3081, independent review) — **Checking a candidate
   against the CURRENT curated `.yml` is not enough — grep `evidence/*.md`
   for the exact apex before adding it, even when the candidate reads as a
