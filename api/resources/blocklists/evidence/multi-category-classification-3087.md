@@ -9,6 +9,11 @@ noted per candidate below rather than re-researched from scratch.
 
 ## RESIDUAL RISK watchlist re-check (Step 2.4) — no change
 
+Only 3 days since #3081 ran this same check, so a shorter 72-hour window
+was used here (rather than the usual 90-day `hours=2160`) — sufficient to
+catch anything that changed since, without re-scanning ground #3081 already
+covered.
+
 | Entry | Flagged sibling | Observed this pass (72h window)? |
 |---|---|---|
 | wisprflow.ai | www./bare apex (Webflow) | No — zero rows |
@@ -20,21 +25,32 @@ noted per candidate below rather than re-researched from scratch.
 
 | Apex | Bytes | Hits | Observed hosts | Resolution | Verdict |
 |---|---|---|---|---|---|
-| dsp-se.com | 186,770 | 10 | track.dsp-se.com, static.dsp-se.com | 35.208.75.45, 34.111.60.239 — GCP customer-LB range, not Google's shared GFE pool | ADD — self-descriptive "DSP" name, registered 2026-12-03 (26 days old), privacy-redacted JP registrant, dedicated GCP compute, absent from ads-extended |
+| dsp-se.com | 186,770 | 10 | track.dsp-se.com, static.dsp-se.com | 35.208.75.45, 34.111.60.239 — disjoint from the 142.250.x/172.217.x/173.194.x blocks google.com/gstatic.com themselves answer on, i.e. a GCP customer-LB range, not Google's shared GFE pool | ADD — self-descriptive "DSP" name, registered 2026-12-03 (26 days old), privacy-redacted JP registrant, dedicated GCP compute, absent from ads-extended |
+| petametrics.com | 167,590 | 3 (recent-apexes only — zero `/api/logs` rows over 90 days, the #2823 surface-disagreement pattern; host-level attribution unknown) | api./cdn./query./query1./query-us-east1. (all five listed in the ads-extended feed, none directly observed in our own traffic) | api./query./query1./query-us-east1. → dedicated GCP (35.190.x/35.197.x/35.201.x/35.230.x); cdn. → Cloudflare (104.20.33.202/172.66.169.96) | ADD with RESIDUAL RISK — ads-extended feed corroboration (#2503 precedent) plus dedicated hosting on 4 of 5 known subdomains; `cdn.` was never observed in our traffic, so per Step 2.3 this is an unobserved-sibling CDN answer (flag, don't skip), not an observed-host one |
 
-Bare apex does not resolve; no residual risk to flag.
+`dsp-se.com`'s bare apex does not resolve; no residual risk to flag there.
 
 ## Held out — CDN/shared-infra skip (unconditional per #2823)
 
 | Apex | Category sweep | Observed/checked host | Resolution | Skip reason |
 |---|---|---|---|---|
-| quantummetric.com | ads (`metric`) | cdn.quantummetric.com | 104.20.36.39 / 172.66.150.204 | Cloudflare (ingest./ingesteu. hosts are clean dedicated GCP, but cdn. poisons the apex) |
-| dotmetrics.net | ads (`metric`) | uk-script.dotmetrics.net | CNAME → CloudFront (d1gzewjq6luteh.cloudfront.net) | CloudFront |
-| petametrics.com | ads (`metric`) | cdn.petametrics.com (ads-extended-listed sibling, not directly observed) | CNAME → Cloudflare (104.20.33.202 / 172.66.169.96) | Cloudflare. Apex + api./query./query1. subdomains are in the StevenBlack ads-extended feed (external corroboration it's real tracking infra) but the cdn. sibling disqualifies the apex entry regardless, same bttrack.com/skmads.com precedent. |
-| terafab.ai | ai (`.ai` sweep) | terafab.ai (bare apex is the only observed host) | 172.67.129.98 / 104.21.1.136 | Cloudflare — apex itself is CDN-fronted |
-| arkhitek.ai | ai (`.ai` sweep) | cdn.arkhitek.ai | CNAME → DigitalOcean Spaces CDN, resolves Cloudflare (104.18.42.227 / 172.64.145.29) | Cloudflare + DO Spaces (both shared multi-tenant) |
-| ac-players.com | games (`play` sweep) | www.ac-players.com | CNAME → Azure Front Door (afd-ac-acplayers-prod-...azurefd.net) | Azure Front Door |
-| playhive.com | games (`play` sweep) | playhive.com (bare apex) | 104.21.72.240 / 172.67.155.232 | Cloudflare — the apex itself, not just a sibling, is CDN-fronted (the observed `nethernet.playhive.com` host is clean, on dedicated `hivebedrock.cloud` infra, but the entry we'd add is the apex) |
+| quantummetric.com | ads (`metric`) | cdn.quantummetric.com (directly observed) | 104.20.36.39 / 172.66.150.204 | Cloudflare (ingest./ingesteu. hosts are clean dedicated GCP, but the observed cdn. host poisons the apex) |
+| dotmetrics.net | ads (`metric`) | uk-script.dotmetrics.net (directly observed) | CNAME → CloudFront (d1gzewjq6luteh.cloudfront.net) | CloudFront |
+| terafab.ai | ai (`.ai` sweep) | terafab.ai (bare apex is the only observed host) | 172.67.129.98 / 104.21.1.136 | Cloudflare — apex itself is CDN-fronted, and it's also the one actually observed |
+| arkhitek.ai | ai (`.ai` sweep) | cdn.arkhitek.ai (directly observed) | CNAME → DigitalOcean Spaces CDN, resolves Cloudflare (104.18.42.227 / 172.64.145.29) | Cloudflare + DO Spaces (both shared multi-tenant) |
+| ac-players.com | games (`play` sweep) | www.ac-players.com (directly observed) | CNAME → Azure Front Door (afd-ac-acplayers-prod-...azurefd.net) | Azure Front Door |
+| playhive.com | games (`play` sweep) | playhive.com (bare apex — never itself observed; the observed host, `nethernet.playhive.com`, is clean, on dedicated `hivebedrock.cloud` infra) | 104.21.72.240 / 172.67.155.232 | Cloudflare. Per the amended Step 2.3 rule (this pass), a CDN answer on the bare apex is an unconditional skip even when the apex itself was never the observed host — the curated entry IS the apex, so this is an immediate risk, not a speculative one the way a `cdn.`/`static.` sibling's unobserved CDN answer would be (contrast with `petametrics.com` above). |
+
+`quantummetric.com`'s/`dotmetrics.net`'s/`arkhitek.ai`'s/`ac-players.com`'s
+skip reasons differ from `petametrics.com`'s/`playhive.com`'s in one
+respect worth being explicit about: the first four were disqualified by a
+host **actually observed** in our own traffic answering on a shared CDN —
+the strongest form of the rule. `playhive.com` is disqualified on the
+*apex itself* resolving to a CDN regardless of observation (the amended
+rule above). `petametrics.com` is the one case this pass that is **not**
+disqualified: its CDN-fronted host (`cdn.`) is a sibling, not the apex,
+and was never observed in our traffic at all — so it's added with the
+risk flagged, not skipped.
 
 ## Held out — unconfirmed identity, no new evidence to reverse any standing hold
 
@@ -85,9 +101,11 @@ history as a removal and a held-out BT-tracker decoy, respectively).
 
 ## Category results
 
-- **ads**: 1 addition (`dsp-se.com`); `quantummetric.com`, `dotmetrics.net`,
-  `petametrics.com` held out (CDN-fronted); `ad-score.com`, `infmmtag.com`,
-  `syncingbridge.com`, `adaraanalytics.com` held out (unconfirmed identity).
+- **ads**: 2 additions (`dsp-se.com`; `petametrics.com` with a RESIDUAL
+  RISK note on its `cdn.` sibling); `quantummetric.com`, `dotmetrics.net`
+  held out (CDN-fronted on the observed host); `ad-score.com`,
+  `infmmtag.com`, `syncingbridge.com`, `adaraanalytics.com` held out
+  (unconfirmed identity).
 - **adult**: no gaps. Keyword sweep (`porn`, `xxx`, `cam`, `xvideo`,
   `onlyfans`) over the uncovered apex list found nothing new.
 - **ai**: no gaps. `terafab.ai`/`arkhitek.ai` held out (CDN-fronted); all

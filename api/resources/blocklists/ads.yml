@@ -1204,10 +1204,30 @@ hosts:
   # literally the demand-side-platform acronym — plus dedicated hosting
   # and absence from ads-extended is sufficient without a named company
   # behind it). Both observed hosts resolve to GCP addresses (34.111.60.239,
-  # 35.208.75.45) in the customer-load-balancer range, not Google's own
-  # shared GFE product pool — same "dedicated GCP compute" class the
-  # nexverse.ai precedent (#2836) already clears, not the shared-frontend
-  # skip class. The bare apex does not resolve at all, so there's no
-  # residual risk to flag there. Absent from ads-extended at the apex and
-  # at both observed subdomains.
+  # 35.208.75.45) — disjoint from the 142.250.x/172.217.x/173.194.x blocks
+  # google.com/gstatic.com themselves answer on at verification time, so not
+  # Google's own shared GFE product pool — same "dedicated GCP compute"
+  # class the nexverse.ai precedent (#2836) already clears, not the
+  # shared-frontend skip class. The bare apex does not resolve at all, so
+  # there's no residual risk to flag there. Absent from ads-extended at the
+  # apex and at both observed subdomains.
   - dsp-se.com
+  #
+  # petametrics.com: /api/logs returned zero rows over a 90-day window
+  # despite 3 hits/167,590 bytes in the 30-day recent-apexes aggregate (the
+  # #2823 surface-disagreement pattern — recent-apexes is apex-level and
+  # doesn't say which host was actually hit). The apex and four subdomains
+  # (api./cdn./query./query1./query-us-east1.) are all listed in the
+  # ads-extended feed — external corroboration this is real tracking infra,
+  # same #2503 tie-breaker precedent. api./query./query1./query-us-east1.
+  # resolve to dedicated GCP addresses (35.190.x/35.197.x/35.201.x/35.230.x,
+  # same "dedicated compute" class as dsp-se.com above), but cdn.
+  # resolves onto Cloudflare (104.20.33.202/172.66.169.96). cdn. was never
+  # itself observed in our traffic (per the zero /api/logs rows above), so
+  # per Step 2.3 this is an unobserved-sibling CDN answer, not an
+  # observed-host one — added, not skipped, with the risk flagged below.
+  # RESIDUAL RISK: cdn.petametrics.com resolves onto shared Cloudflare
+  # edges. If it is ever observed in traffic (re-run the Step 2.4 check
+  # each pass), remove this entry and pin its absence, same as the
+  # bttrack.com precedent (#2911/#3031).
+  - petametrics.com

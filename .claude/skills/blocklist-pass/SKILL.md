@@ -257,10 +257,17 @@ Before adding apex `X` to category `C`, confirm it isn't already blocked:
    pin its absence in `BundledBlocklistsSpec` instead. Then `dig` the
    *unobserved* usual siblings (bare apex, `cdn.`, `video.`, `static.`). A CDN
    answer there does not block the add, but record it in the `.yml` comment as
-   RESIDUAL RISK with its removal trigger. Put the observed-hosts table in the
-   evidence doc. Do this for hosts you are adding, not only the ones you already
-   expect to skip; #2911 skipped that and pushed a Cloudflare-fronted apex,
-   which the independent review caught before merge.
+   RESIDUAL RISK with its removal trigger — **unless the CDN answer is on the
+   BARE APEX itself** (not a `cdn.`/`video.`/`static.` sibling): the apex is
+   literally the curated entry, so a CDN-fronted apex is an immediate, not a
+   speculative, risk and is an unconditional skip exactly like an observed
+   CDN host, even when the apex itself was never the one seen in traffic
+   (#3087 — `playhive.com`'s only observed host was clean, but its bare
+   apex resolves to Cloudflare, and the entry we'd write IS the apex). Put
+   the observed-hosts table in the evidence doc. Do this for hosts you are
+   adding, not only the ones you already expect to skip; #2911 skipped that
+   and pushed a Cloudflare-fronted apex, which the independent review caught
+   before merge.
 4. **Re-check the residual-risk watchlist.** `grep -n 'RESIDUAL RISK'
    api/resources/blocklists/*.yml`, and for each sibling listed there run the
    step-3 `/api/logs` query. If one has now been observed, remove that entry
@@ -316,30 +323,43 @@ that edit in the same PR.** If a step above is now wrong, fix the step too.
 
 ## Learnings log (newest first)
 
-- **2026-12-29** (#3087) — **A candidate's own apex can be the CDN-fronted
-  host, not just an unobserved sibling — when that happens there is no
-  "clean observed host" to fall back on, because the entry you'd write IS
-  that apex.** `playhive.com`'s only non-Cloudflare-fronted signal was its
-  observed `nethernet.playhive.com` host (clean, on dedicated
-  `hivebedrock.cloud` infra) — but the bare apex itself resolves to
-  Cloudflare (104.21.x/172.67.x), and the curated entry is always the apex,
-  never the subdomain. Same for `terafab.ai`, where the bare apex was also
-  the *only* observed host, on Cloudflare. Check the apex's own resolution
-  first, before getting to siblings — a clean subdomain doesn't rescue an
-  apex that's itself CDN-fronted.
-- **2026-12-29** (#3087) — **External corroboration from the StevenBlack
-  `ads-extended` feed (apex *and* multiple subdomains listed) is not a
-  reason to skip the Step 2.3 CDN check on whichever of those subdomains is
-  the "usual" one (`cdn.`) — it only tells you the apex is genuine tracking
-  infra, not that it's safe to curate.** `petametrics.com` is listed at the
-  apex plus `api.`/`cdn.`/`query.`/`query1.`/`query-us-east1.` in
-  ads-extended — strong corroboration it's real ad/tracking infra, consistent
-  with the #2503 "feed membership as a tie-breaker for low-evidence
-  candidates" precedent. But `cdn.petametrics.com` CNAMEs onto Cloudflare,
-  and that's the same bttrack.com/skmads.com shape: one CDN-fronted sibling
-  poisons the whole apex entry regardless of how solid the identity
-  evidence is. Feed corroboration answers "is this real ad infra," never
-  "is this safe to block at the apex."
+- **2026-12-29** (#3087, independent review) — **Step 2.3's "unobserved
+  sibling → RESIDUAL RISK, not a skip" rule didn't say what to do when the
+  CDN-fronted host is the BARE APEX ITSELF rather than a `cdn.`/`static.`
+  sibling — this pass's first draft read that as ambiguous and got it
+  wrong both ways before the rule was amended to cover it explicitly.**
+  `playhive.com`'s only *observed* host (`nethernet.playhive.com`) is
+  clean, on dedicated `hivebedrock.cloud` infra; only the bare apex itself
+  — never observed in our traffic — resolves to Cloudflare. The first
+  draft skipped it by analogy to an *observed*-CDN-host case (wrong
+  citation: that rule requires the CDN host to have actually been seen in
+  traffic, which wasn't true here). The fix was not to just skip it anyway
+  but to amend Step 2.3 with the actual reasoning: the apex is always the
+  curated entry, so a CDN answer there is an immediate risk regardless of
+  whether a client was ever observed querying that exact bare name —
+  categorically different from a `cdn.`/`static.` sibling's unobserved CDN
+  answer, which stays a flagged RESIDUAL RISK add (see the `petametrics.com`
+  entry below, the one candidate this pass that the amended rule actually
+  calls for adding with a note, not skipping). Resolve the apex's own DNS
+  before the siblings', every time — don't assume a clean observed
+  subdomain rescues the apex.
+- **2026-12-29** (#3087, independent review) — **External corroboration
+  from the StevenBlack `ads-extended` feed, combined with a `cdn.`-named
+  sibling resolving onto a shared CDN, is NOT the same situation as the
+  bttrack.com/skmads.com precedent unless that CDN host was itself
+  observed in traffic — conflating the two led this pass's first draft to
+  wrongly hold out a candidate Step 2.3 actually calls for adding.**
+  `petametrics.com`'s apex plus four subdomains are listed in
+  ads-extended (the #2503 tie-breaker precedent for low-evidence
+  candidates), and digging the feed-listed `cdn.petametrics.com` sibling
+  found it resolves onto Cloudflare — but `/api/logs` returned zero rows
+  for the domain over 90 days, so that CDN-fronted host was never actually
+  seen in our own traffic, unlike `cdn.bttrack.com`/`cdn.skmads.com`,
+  which were. Per Step 2.3 as written, an *unobserved* sibling's CDN
+  answer is a RESIDUAL RISK note on the add, not grounds to skip it — the
+  bttrack.com/skmads.com precedent only applies when the CDN host is the
+  one actually observed. Caught by independent review; the first draft
+  held `petametrics.com` out entirely on the wrong citation.
 - **2026-12-29** (#3087) — **A travel/data-broker-shaped candidate whose
   name closely resembles a well-known company (`adaraanalytics.com` vs.
   the real Adara, now part of RateGain) is worth one extra check beyond the

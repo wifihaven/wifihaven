@@ -197,6 +197,9 @@ object BundledBlocklistsSpec
         assertTrue(ads.contains(Hostname.unsafe("ads-pubsfusion.com"))) &&
         // traffic-driven addition pinned for presence (#3081)
         assertTrue(ads.contains(Hostname.unsafe("driftpixel.live"))) &&
+        // traffic-driven additions pinned for presence (#3087)
+        assertTrue(ads.contains(Hostname.unsafe("dsp-se.com"))) &&
+        assertTrue(ads.contains(Hostname.unsafe("petametrics.com"))) &&
         assertTrue(meta.isDefined) &&
         assertTrue(meta.exists(m => m.bundled && m.name == "Ads & Trackers"))
     },
@@ -775,6 +778,13 @@ object BundledBlocklistsSpec
       // two prior passes (#2918, #3000 — see evidence/ads-classification-2918.md
       // and evidence/multi-category-classification-3000.md) but never
       // pinned here until now.
+      // #3087 added six more, same pattern: quantummetric.com/dotmetrics.net
+      // (observed host CDN-fronted), terafab.ai (bare apex is the observed
+      // host, Cloudflare), arkhitek.ai (observed host CNAMEs through
+      // DigitalOcean Spaces onto Cloudflare), ac-players.com (observed
+      // www. sibling on Azure Front Door), and playhive.com (the bare apex
+      // itself — never observed — resolves to Cloudflare; see ads.yml's
+      // #3087 comment and evidence/multi-category-classification-3087.md).
       val heldOut = List(
         "gamepix.com",
         "xboxlive.com",
@@ -785,6 +795,12 @@ object BundledBlocklistsSpec
         "brand-display.com",
         "playablefactory.com",
         "grok-sandbox.com",
+        "quantummetric.com",
+        "dotmetrics.net",
+        "terafab.ai",
+        "arkhitek.ai",
+        "ac-players.com",
+        "playhive.com",
       ).map(Hostname.unsafe)
       for {
         inlineLists <- loadInlineOnly
