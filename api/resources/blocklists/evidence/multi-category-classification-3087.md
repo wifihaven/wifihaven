@@ -26,7 +26,7 @@ covered.
 | Apex | List | Bytes | Hits | Observed host(s) | Resolution | Verdict |
 |---|---|---|---|---|---|---|
 | dsp-se.com | ads | 186,770 | 10 | track.dsp-se.com, static.dsp-se.com | 35.208.75.45, 34.111.60.239 — disjoint from the 142.250.x/172.217.x/173.194.x blocks google.com/gstatic.com themselves answer on, i.e. a GCP customer-LB range, not Google's shared GFE pool | ADD — self-descriptive "DSP" name, registered 2026-12-03 (26 days old), privacy-redacted JP registrant, dedicated GCP compute, absent from ads-extended |
-| playhive.com | games | — | — | nethernet.playhive.com (The Hive — Minecraft Bedrock minigame network) | CNAME → ember.hivebedrock.cloud, 109.224.231.202 — dedicated | ADD with RESIDUAL RISK — the only observed host is dedicated, but the bare apex itself (never observed) resolves to Cloudflare (104.21.72.240/172.67.155.232); same shape as the standing `loudecho.ai` entry (#2918) |
+| playhive.com | games | 122,701 | 6 | nethernet.playhive.com (The Hive — Minecraft Bedrock minigame network; 11 hits over a 90-day `/api/logs` window, the only host observed) | CNAME → ember.hivebedrock.cloud, 109.224.231.202 — whois ties this to BunnyWay (bunny.net's hosting arm), not in bunny.net's published CDN edge-server list, so dedicated backend compute | ADD with RESIDUAL RISK — the only observed host is dedicated, but the bare apex itself (never observed) resolves to Cloudflare (104.21.72.240/172.67.155.232); same shape as the standing `loudecho.ai` entry (#2918) |
 
 `dsp-se.com`'s bare apex does not resolve; no residual risk to flag there.
 
@@ -44,13 +44,7 @@ covered.
 Note on `playhive.com` vs this table: an unobserved CDN answer on the bare
 apex is treated identically to one on any other sibling (`cdn.`/`static.`)
 — it's a RESIDUAL RISK note on the add, not grounds to skip, per Step 2.3
-as written and the standing `loudecho.ai` precedent. A first draft of this
-pass invented a stricter "apex is special" rule and wrongly skipped
-`playhive.com` on it; independent review caught that the rule has no basis
-in how enforcement actually works (nftset only arms on a name a device
-actually queries, apex or subdomain alike) and that it was applied
-inconsistently against `petametrics.com` in the same draft. Fixed by
-reverting to the uniform rule; see the SKILL.md Step 2.3 diff.
+and the standing `loudecho.ai` precedent.
 
 ## Held out — unconfirmed identity, no new evidence to reverse any standing hold
 
