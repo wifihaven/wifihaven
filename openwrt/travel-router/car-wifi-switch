@@ -48,6 +48,17 @@ else
   reading=none
 fi
 
+# Travelmate turns an uplink off, and saves that, after it sees the network but
+# fails to join it three times, e.g. a phone hotspot that shut down mid-join.
+# It would then never use that phone again, so while there's no internet, turn
+# such uplinks back on. This also overrides an uplink turned off by hand.
+case "$reading" in none|offline)
+  for u in $(uci -q show travelmate | sed -n "s/^travelmate\.\(@uplink\[[0-9]*\]\)\.enabled='0'$/\1/p"); do
+    uci -q set "travelmate.$u.enabled=1" && uci commit travelmate &&
+      record "re-enabled Travelmate uplink $u ($(uci -q get "travelmate.$u.ssid"))"
+  done ;;
+esac
+
 first=0; [ -f "$STATE" ] || first=1
 read -r last count 2>/dev/null < "$STATE"
 [ "$last" = "$reading" ] && count=$((count + 1)) || count=1
