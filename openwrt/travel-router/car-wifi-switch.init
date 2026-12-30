@@ -1,6 +1,7 @@
 #!/bin/sh /etc/rc.common
 # Start every boot with the car Wi-Fi off, before the network comes up.
 # /usr/sbin/car-wifi-switch turns it on once a phone gives the router internet.
+# shellcheck disable=SC2034 # read by /etc/rc.common
 START=15
 boot() {
   for ap in default_radio0 default_radio1; do
