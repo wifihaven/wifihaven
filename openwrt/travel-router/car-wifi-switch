@@ -13,9 +13,12 @@
 HOME_SSID="${1:?usage: car-wifi-switch <home-ssid>}"
 APS="default_radio0 default_radio1"
 STATE="${CAR_WIFI_SWITCH_STATE:-/tmp/car-wifi-switch.state}"
-# Written only when the reading or the car Wi-Fi changes, so it survives a
-# power-off without wearing the flash.
+# Written only when the reading or the car Wi-Fi changes, or on the first
+# Travelmate re-enable of a run without internet, so it survives a power-off
+# without wearing the flash.
 HISTORY="${CAR_WIFI_SWITCH_LOG:-/root/car-wifi-switch.log}"
+# Set once a re-enable has been written to the history; cleared with internet.
+REENABLED="${CAR_WIFI_SWITCH_REENABLED:-/tmp/car-wifi-switch.reenabled}"
 API_URL="$(uci -q get 'wifihaven.@wifihaven[0].api_url')"
 API_URL="${API_URL:-https://api.wifihaven.net}"
 
@@ -51,12 +54,20 @@ fi
 # Travelmate turns an uplink off, and saves that, after it sees the network but
 # fails to join it three times, e.g. a phone hotspot that shut down mid-join.
 # It would then never use that phone again, so while there's no internet, turn
-# such uplinks back on. This also overrides an uplink turned off by hand.
-case "$reading" in none|offline)
-  for u in $(uci -q show travelmate | sed -n "s/^travelmate\.\(@uplink\[[0-9]*\]\)\.enabled='0'$/\1/p"); do
-    uci -q set "travelmate.$u.enabled=1" && uci commit travelmate &&
+# such uplinks back on. This also overrides an uplink turned off by hand. An
+# uplink it can see but never join is turned off and on every cycle, so only the
+# first re-enable of each run without internet goes in the history.
+case "$reading" in
+  none|offline)
+    set -f
+    for u in $(uci -q show travelmate | sed -n "s/^travelmate\.\(@uplink\[[0-9]*\]\)\.enabled='0'$/\1/p"); do
+      if ! { uci -q set "travelmate.$u.enabled=1" && uci commit travelmate; }; then continue; fi
+      [ -f "$REENABLED" ] && continue
       record "re-enabled Travelmate uplink $u ($(uci -q get "travelmate.$u.ssid"))"
-  done ;;
+      : > "$REENABLED"
+    done
+    set +f ;;
+  *) rm -f "$REENABLED" ;;
 esac
 
 first=0; [ -f "$STATE" ] || first=1
