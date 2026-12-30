@@ -247,20 +247,31 @@ Before adding apex `X` to category `C`, confirm it isn't already blocked:
    `104.24.0.0/14`, `172.64.0.0/13`), CloudFront, Akamai's shared EdgeSuite
    CDN (`*.edgesuite.net`/`*.akamai.net` — the actual edge-cache product),
    Azure Front Door (`*.azurefd.net` — Microsoft's shared multi-tenant edge
-   product, #3000), Fastly, or Google's shared GFE pool, do not add the apex.
-   Akamai's GTM/DNS traffic-steering product (`*.akadns.net`) is a DIFFERENT
-   thing — it returns the customer's own backend IPs for failover/
-   load-balancing, not a shared cache, so a GTM-routed host that resolves
-   onto the customer's own dedicated cloud compute does NOT trigger this
-   skip on its own; resolve the actual
-   returned IPs and check their ownership (#2952). When the skip does apply,
-   pin its absence in `BundledBlocklistsSpec` instead. Then `dig` the
-   *unobserved* usual siblings (bare apex, `cdn.`, `video.`, `static.`). A CDN
-   answer there does not block the add, but record it in the `.yml` comment as
-   RESIDUAL RISK with its removal trigger. Put the observed-hosts table in the
-   evidence doc. Do this for hosts you are adding, not only the ones you already
-   expect to skip; #2911 skipped that and pushed a Cloudflare-fronted apex,
-   which the independent review caught before merge.
+   product, #3000), Fastly, AWS S3 (multiple rotating addresses tagged `S3`
+   in `ip-ranges.json`, #3087 — a shared object-storage endpoint pool, same
+   collateral class as a CDN even though it isn't one), or Google's shared
+   GFE pool, do not add the apex. Akamai's GTM/DNS traffic-steering product
+   (`*.akadns.net`) is a DIFFERENT thing — it returns the customer's own
+   backend IPs for failover/load-balancing, not a shared cache, so a
+   GTM-routed host that resolves onto the customer's own dedicated cloud
+   compute does NOT trigger this skip on its own; resolve the actual
+   returned IPs and check their ownership (#2952). When the skip does
+   apply, pin its absence in `BundledBlocklistsSpec` instead. Then `dig`
+   the *unobserved* usual siblings — **including the bare apex itself,
+   which is checked by the exact same rule as any other sibling, no
+   special case** (a first draft of #3087 tried to treat an unobserved
+   CDN-fronted bare apex as a stricter, unconditional skip than an
+   unobserved CDN-fronted `cdn.`/`static.` sibling; independent review
+   caught it — enforcement adds IPs to the drop set only for a name a
+   device actually queries, so the risk is identical whether that name is
+   the apex or a subdomain, and the existing `loudecho.ai` entry, #2918,
+   is a live example of an apex added with exactly this shape of residual
+   risk). A CDN answer on any unobserved sibling, apex included, does not
+   block the add — record it in the `.yml` comment as RESIDUAL RISK with
+   its removal trigger. Put the observed-hosts table in the evidence doc.
+   Do this for hosts you are adding, not only the ones you already expect
+   to skip; #2911 skipped that and pushed a Cloudflare-fronted apex, which
+   the independent review caught before merge.
 4. **Re-check the residual-risk watchlist.** `grep -n 'RESIDUAL RISK'
    api/resources/blocklists/*.yml`, and for each sibling listed there run the
    step-3 `/api/logs` query. If one has now been observed, remove that entry
@@ -316,6 +327,50 @@ that edit in the same PR.** If a step above is now wrong, fix the step too.
 
 ## Learnings log (newest first)
 
+- **2026-12-29** (#3087, independent review, 2 rounds) — **The bare apex
+  is checked by the exact same unobserved-sibling rule as `cdn.`/`static.`
+  — there is no stricter "apex is special" case, because enforcement only
+  arms on a name a device actually queries, apex or subdomain alike.** A
+  first draft treated an unobserved CDN-fronted apex (`playhive.com`) as
+  an unconditional skip while adding an unobserved CDN-fronted *sibling*
+  (`petametrics.com`'s `cdn.`) with a RESIDUAL RISK note — an inconsistent,
+  invented distinction, caught by review. The correct, uniform call: both
+  get the RESIDUAL RISK treatment if the CDN host was never observed in
+  traffic (`playhive.com`, added — see `loudecho.ai`, #2918, for the
+  standing precedent) and a skip if it's on infra confirmed shared with no
+  dedicated alternative (`petametrics.com` ended up held out anyway, but
+  for an unrelated reason: a second look found its *bare apex* also
+  resolves to a shared AWS S3 endpoint pool, and the 3 recorded hits
+  couldn't be attributed to any specific host at all).
+- **2026-12-29** (#3087) — **Multiple rotating addresses tagged `S3` in
+  AWS's `ip-ranges.json` is a shared-infra signal worth checking alongside
+  Cloudflare/CloudFront/Akamai/Azure Front Door — S3 is a shared
+  object-storage endpoint many unrelated customers' buckets resolve
+  through.** `petametrics.com`'s bare apex answered with 7 rotating
+  `16.15.0.0/21`/`52.219.x` addresses, all tagged `S3`; treated as the same
+  collateral class as a CDN.
+- **2026-12-29** (#3087) — **A travel/data-broker-shaped candidate whose
+  name closely resembles a well-known company (`adaraanalytics.com` vs.
+  the real Adara, now part of RateGain) is worth one extra check beyond the
+  usual websearch: the real company's own site/blog sometimes publishes an
+  explicit list of its only official domains.** Adara's blog states its
+  domains are limited to `adara.com` and `rategain.com` — `adaraanalytics.com`
+  isn't on that list, which is stronger counter-evidence than an ordinary
+  "couldn't confirm" miss. When a brand explicitly disclaims unofficial
+  domains, treat that as a reason to hold out, not just an absence of
+  confirmation.
+- **2026-12-29** (#3087) — **A hobbyist reference/database site for a game
+  genre (ROM metadata, emulation-dependency lookups) and a local business's
+  own marketing site for physical arcade-machine rentals are both outside
+  `games.yml`'s scope even though both keyword-match `arcade`/`play` —
+  neither is a game, a game platform, or a storefront; one is a MAME
+  reference tool for cabinet hobbyists (`arcadeitalia.net`) and the other
+  is a Denver route-operator's corporate site with zero online game content
+  (`milehigharcade.com`).** The category is things a household blocks to
+  limit *playing* games, not every site a games-shaped keyword happens to
+  match. Same discipline as the standing educational-games exclusion
+  (prodigygame/mathplayground/arcademics, #2212) applied to a fresh pair of
+  false-positive shapes.
 - **2026-12-25** (#3081, independent review) — **Checking a candidate
   against the CURRENT curated `.yml` is not enough — grep `evidence/*.md`
   for the exact apex before adding it, even when the candidate reads as a

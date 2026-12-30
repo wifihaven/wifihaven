@@ -197,6 +197,8 @@ object BundledBlocklistsSpec
         assertTrue(ads.contains(Hostname.unsafe("ads-pubsfusion.com"))) &&
         // traffic-driven addition pinned for presence (#3081)
         assertTrue(ads.contains(Hostname.unsafe("driftpixel.live"))) &&
+        // traffic-driven addition pinned for presence (#3087)
+        assertTrue(ads.contains(Hostname.unsafe("dsp-se.com"))) &&
         assertTrue(meta.isDefined) &&
         assertTrue(meta.exists(m => m.bundled && m.name == "Ads & Trackers"))
     },
@@ -508,7 +510,9 @@ object BundledBlocklistsSpec
         // traffic-driven addition pinned for presence (#2756)
         assertTrue(hosts.contains(Hostname.unsafe("wordplays.com"))) &&
         // traffic-driven addition pinned for presence (#2836)
-        assertTrue(hosts.contains(Hostname.unsafe("teamwoodgames.com")))
+        assertTrue(hosts.contains(Hostname.unsafe("teamwoodgames.com"))) &&
+        // traffic-driven addition pinned for presence (#3087)
+        assertTrue(hosts.contains(Hostname.unsafe("playhive.com")))
     },
     test("gambling + social-media: traffic-driven additions are present (#2212)") {
       for {
@@ -775,6 +779,16 @@ object BundledBlocklistsSpec
       // two prior passes (#2918, #3000 — see evidence/ads-classification-2918.md
       // and evidence/multi-category-classification-3000.md) but never
       // pinned here until now.
+      // #3087 added five more, same pattern: quantummetric.com/dotmetrics.net
+      // (observed host CDN-fronted), terafab.ai (bare apex is the observed
+      // host, Cloudflare), arkhitek.ai (observed host CNAMEs through
+      // DigitalOcean Spaces onto Cloudflare), and ac-players.com (observed
+      // www. sibling on Azure Front Door). petametrics.com was also held
+      // out that pass — unlike the others, no host could be confirmed
+      // dedicated (its bare apex is on AWS's shared S3 pool, its cdn.
+      // sibling on Cloudflare, and the 3 observed hits per recent-apexes
+      // can't be attributed to any specific host). See ads.yml's #3087
+      // comment and evidence/multi-category-classification-3087.md.
       val heldOut = List(
         "gamepix.com",
         "xboxlive.com",
@@ -785,6 +799,12 @@ object BundledBlocklistsSpec
         "brand-display.com",
         "playablefactory.com",
         "grok-sandbox.com",
+        "quantummetric.com",
+        "dotmetrics.net",
+        "terafab.ai",
+        "arkhitek.ai",
+        "ac-players.com",
+        "petametrics.com",
       ).map(Hostname.unsafe)
       for {
         inlineLists <- loadInlineOnly

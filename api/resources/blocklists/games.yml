@@ -193,3 +193,20 @@ hosts:
   #   gameanalytics.com   re-confirmed standing dual-use skip (#2759) — a
   #                   first-party SDK game developers embed in their own
   #                   titles, not third-party ad infra.
+  #
+  # traffic-driven addition (#3087): 30-day prod recent-apexes sweep across
+  # all 37 devices, 2026-12-29 (122,701 bytes / 6 hits). playhive.com is
+  # Hive Bedrock — a Minecraft Bedrock Edition minigame server network. Its
+  # only observed host over a 90-day /api/logs window is
+  # nethernet.playhive.com (11 hits), CNAME to ember.hivebedrock.cloud,
+  # 109.224.231.202 — whois ties that address to BunnyWay (bunny.net's
+  # hosting arm), but it is NOT in bunny.net's own published CDN
+  # edge-server list (checked 2026-12-29), so it's dedicated backend
+  # compute, not a shared CDN edge. RESIDUAL RISK: the bare apex itself,
+  # never observed in our traffic, resolves to Cloudflare
+  # (104.21.72.240/172.67.155.232) — same unobserved-bare-apex shape as
+  # ads.yml's loudecho.ai (#2918): a dedicated observed host clears the
+  # #2823 rule, and the unobserved CDN-fronted apex is flagged rather than
+  # blocking the add, per Step 2.3 as written. If the bare apex is ever
+  # observed in traffic, remove this entry and pin its absence.
+  - playhive.com # Hive Bedrock — Minecraft Bedrock Edition minigame network

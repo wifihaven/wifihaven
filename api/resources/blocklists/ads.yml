@@ -1187,3 +1187,45 @@ hosts:
   # hold-out. Stays held out; see evidence/multi-category-
   # classification-3081.md.
   - driftpixel.live
+  #
+  # traffic-driven addition (#3087): 30-day prod recent-apexes sweep across
+  # all 37 devices, 2026-12-29, plus /api/logs keyword sweeps across every
+  # category and a re-check of the existing RESIDUAL RISK watchlist (no
+  # change — wisprflow.ai/stickyadstv.com/playablefactory.app/cadent.com
+  # all re-confirmed unchanged from #3081, 3 days prior).
+  #
+  # dsp-se.com: no confirmed company identity (whois registrant redacted,
+  # registrant country Japan), but the domain was registered 2026-12-03 —
+  # 26 days before this pass — and its only two observed hosts are
+  # track.dsp-se.com and static.dsp-se.com, the same "track."/"static."
+  # ad-infra subdomain shape as other self-descriptive-name adds (the
+  # inhousedsp.com/#2212, progrtblive.com/#2759, driftpixel.live/#3081
+  # precedent: a maximally self-descriptive ad-infra name — "dsp" is
+  # literally the demand-side-platform acronym — plus dedicated hosting
+  # and absence from ads-extended is sufficient without a named company
+  # behind it). Both observed hosts resolve to GCP addresses (34.111.60.239,
+  # 35.208.75.45) — disjoint from the 142.250.x/172.217.x/173.194.x blocks
+  # google.com/gstatic.com themselves answer on at verification time, so not
+  # Google's own shared GFE product pool — same "dedicated GCP compute"
+  # class the nexverse.ai precedent (#2836) already clears, not the
+  # shared-frontend skip class. The bare apex does not resolve at all, so
+  # there's no residual risk to flag there. Absent from ads-extended at the
+  # apex and at both observed subdomains.
+  - dsp-se.com
+  #
+  # petametrics.com was investigated and held out (not added): /api/logs
+  # returned zero rows over a 90-day window despite 3 hits/167,590 bytes in
+  # the 30-day recent-apexes aggregate (the #2823 surface-disagreement
+  # pattern), so it is unknown which host actually received that traffic.
+  # The apex and four subdomains (api./cdn./query./query1./query-us-east1.)
+  # are all listed in the ads-extended feed — external corroboration this
+  # is real tracking infra (#2503 tie-breaker precedent) — but BOTH
+  # candidate hosts are on shared infra: the bare apex resolves to 7
+  # rotating addresses in AWS's S3 pool (16.15.0.0/21, 52.219.x — a shared
+  # object-storage endpoint, same collateral class as a CDN), and
+  # cdn.petametrics.com resolves onto Cloudflare (104.20.33.202/
+  # 172.66.169.96). api./query./query1./query-us-east1. are on dedicated
+  # GCP addresses, but with no confirmed attribution of the 3 observed
+  # hits to any specific host, there is no clean path to add this apex.
+  # Pinned absent in BundledBlocklistsSpec. See
+  # evidence/multi-category-classification-3087.md.
