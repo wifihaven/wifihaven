@@ -309,7 +309,7 @@ That causes two problems:
   instead of the home router and get internet, because the car router doesn't
   enforce daily limits (§4.1).
 
-Two things handle this:
+Three things handle this:
 
 1. **Power.** Run the router from a USB port or adapter that's only live while
    the car is running, so it's off whenever the car is parked.
@@ -347,14 +347,42 @@ Two things handle this:
    and each change in what the router sees (no uplink, a phone with or without
    internet, the home Wi-Fi) is written to `/root/car-wifi-switch.log`. It keeps the last 100
    lines and survives the car turning off, so you can check after a drive what
-   happened. A self-hosted install needs an API address that's reachable from
-   the internet, because the check goes through the phone.
+   happened. The router has no clock battery, so for the first minutes after a
+   power-on its times can be off until it syncs the time; the order is still
+   right. A self-hosted install needs an API address that's reachable from the
+   internet, because the check goes through the phone.
 
-   In the car, connect the phone by USB when you can. A hotspot uplink depends
-   on the router finding and joining the phone's Wi-Fi each time; Apple's
-   instructions for joining a hotspot say to stay on the Personal Hotspot screen
-   until the other device connects. USB doesn't depend on either, and it charges
-   the phone too.
+   Travelmate turns a saved uplink off, and saves that, after it sees the
+   network but fails to join it three times, and then never uses it again. A
+   phone hotspot that shuts down partway through a join can cause that.
+   `car-wifi-switch` turns such uplinks back on whenever the router has no
+   internet, so it keeps trying during a drive. This also turns back on an
+   uplink you turned off by hand in Travelmate; delete one instead to stop
+   using it.
+
+3. **A phone that gives the router internet.** In the car the phone can use
+   USB or its hotspot. The router prefers USB when both are up, and switches
+   between them without turning the car Wi-Fi off.
+
+   - **USB.** Plug the phone into the router's USB-A port, not the USB-C port
+     that powers it, with a cable that carries data. An iPhone has to trust the
+     router the first time (§3). If the car uses wired CarPlay, the phone's
+     port is taken, so use the hotspot.
+   - **Hotspot.** An iPhone turns its hotspot's Wi-Fi off when it's locked, the
+     Personal Hotspot screen is closed and nothing is connected to it. The
+     router can't find it then, even by asking for the network by name. Apple's
+     own devices can still join through Instant Hotspot, which needs Bluetooth;
+     the router has no way to do that. A shortcut that turns Personal Hotspot
+     off and then on makes it joinable while the phone is locked, and once the
+     router has joined, the hotspot stays up while it's connected. To run the
+     shortcut when the phone connects to the car:
+     1. In the Shortcuts app, make a shortcut with two **Set Personal Hotspot**
+        actions: **Off**, then **On**.
+     2. Under **Automation**, add a **CarPlay** automation for **Connects** (or
+        **Bluetooth**, choosing the car), set it to **Run Immediately**, and
+        have it run the shortcut.
+
+     Add the hotspot as a Travelmate uplink below the home Wi-Fi (§3).
 
 The car router's Wi-Fi uplink has its own MAC address, so your home router sees
 it as a new device the first time it connects. Under a `block` household policy
@@ -373,9 +401,19 @@ router's Wi-Fi off. The phone and no-uplink cases are covered by
 which runs the script against stubbed OpenWrt commands; the switching itself
 was tested at home with an earlier version of the script. On the first drive,
 with an earlier version that treated any default route as internet, the car
-Wi-Fi was on but the router never got online; that's why the script now checks
-for working internet. Turning the car Wi-Fi on with a working phone
-uplink hasn't been tested in the car yet.
+Wi-Fi was on but the router never got online. On OpenWrt, BusyBox's
+`ip route show default` lists every route, so that check passed at every boot;
+the script now checks for working internet instead.
+
+The phone side was tested on the GL-MT3000 with an iPhone, with nothing on the
+router but what the installer and §3 set up. With the phone locked and nothing
+connected to its hotspot, the router couldn't see the hotspot for six minutes.
+After a power cycle, the router joined the hotspot about a minute after the
+shortcut ran, the car Wi-Fi came on the next minute, and an iPad on the car
+Wi-Fi got online with its WifiHaven profile applied. Plugging the phone in by
+USB then moved the traffic to the cable, and the car Wi-Fi stayed on. Not yet
+tested: the CarPlay automation in the car and how long the hotspot stays
+joinable after the shortcut runs with nothing connected.
 
 ## 5. Known issues on OpenWrt 25.12.6
 
@@ -410,6 +448,8 @@ apk add -u uhttpd uhttpd-mod-ubus uhttpd-mod-lua
 | SSH logs in without asking for the root password. | Your SSH key is in `/etc/dropbear/authorized_keys`, so key login wins. The password is still required for LuCI and for machines without the key. |
 | Travelmate says `not connected` and never connects to the hotspot. | `trm_radio` limits Travelmate to one radio and the uplink is saved on the other. Remove it with `uci delete travelmate.global.trm_radio; uci commit travelmate; /etc/init.d/travelmate restart`. |
 | The iPhone hotspot doesn't appear in the 2.4 GHz scan. | Turn on **Maximize Compatibility** under Personal Hotspot and keep the Personal Hotspot screen open while scanning. |
+| The car Wi-Fi doesn't come on, and the phone's hotspot is on. | A locked iPhone hides its hotspot until something connects. Run the hotspot shortcut in §4.2, or open the Personal Hotspot screen. `/root/car-wifi-switch.log` shows what the router saw. |
+| The phone is plugged in, but the router doesn't use USB. | It's in the USB-C power port, or the cable only charges. Use the USB-A port and a data cable. `lsusb` lists the phone once the router sees it. |
 
 ## 7. Using a different travel router
 
