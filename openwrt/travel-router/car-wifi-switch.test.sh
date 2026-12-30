@@ -62,7 +62,7 @@ chmod +x "${TMP}"/bin/*
 export PATH="${TMP}/bin:${PATH}"
 export STUB_UCI="${TMP}/uci" STUB_LOG="${TMP}/log"
 export CAR_WIFI_SWITCH_STATE="${TMP}/state" CAR_WIFI_SWITCH_LOG="${TMP}/history"
-export STUB_PROBES="${TMP}/probes"
+export STUB_PROBES="${TMP}/probes" CAR_WIFI_SWITCH_REENABLED="${TMP}/reenabled"
 printf '%s' 'https://api.example.test' > "${STUB_UCI}/wifihaven.@wifihaven[0].api_url"
 
 PASS=0; FAIL=0
@@ -76,7 +76,7 @@ check() {
 # reset <car Wi-Fi disabled: 0|1> [state line]
 reset() {
   for ap in default_radio0 default_radio1; do printf '%s' "$1" > "${STUB_UCI}/wireless.${ap}.disabled"; done
-  rm -f "${CAR_WIFI_SWITCH_STATE}" "${STUB_LOG}"; touch "${STUB_LOG}"
+  rm -f "${CAR_WIFI_SWITCH_STATE}" "${STUB_LOG}" "${CAR_WIFI_SWITCH_REENABLED}"; touch "${STUB_LOG}"
   [ -z "${2:-}" ] || echo "$2" > "${CAR_WIFI_SWITCH_STATE}"
 }
 run() { sh "${SCRIPT}" Home; }
@@ -150,6 +150,15 @@ check "a phone link with no internet: turned back on too" "$(enabled 0)" 1
 reset 1 "none 1"; uplink 0 0
 STUB_UP="iphonewan" run
 check "with a working phone it's left alone" "$(enabled 0)" 0
+reset 1 "none 1"; uplink 0 0; rm -f "${CAR_WIFI_SWITCH_LOG}"
+run; uplink 0 0; run
+check "turned back on twice without internet: written to the history once" "$(grep -c 're-enabled' "${CAR_WIFI_SWITCH_LOG}")" 1
+check "  but turned back on both times" "$(enabled 0)" 1
+STUB_UP="iphonewan" run; uplink 0 0; run
+check "  and written again after the router had internet in between" "$(grep -c 're-enabled' "${CAR_WIFI_SWITCH_LOG}")" 2
+reset 1 "none 1"; uplink 0 0
+STUB_UP="trm_wwan" STUB_SSID="Home" run
+check "on the home Wi-Fi it's left alone" "$(enabled 0)" 0
 reset 1 "none 1"; uplink 0 1; uplink 1 1
 run
 check "nothing to turn back on: no write to the saved config" "$(grep -c 'commit travelmate' "${STUB_LOG}" || true)" 0
