@@ -1,11 +1,6 @@
 #!/bin/sh /etc/rc.common
-# Runs early in every boot, before the network and Travelmate come up.
-# - Starts with the car Wi-Fi off. /usr/sbin/car-wifi-switch turns it on once
-#   a phone gives the router internet.
-# - Turns every saved Travelmate uplink back on. Travelmate turns an uplink
-#   off, and saves that, after it sees the network but fails to join it three
-#   times. A phone hotspot that shuts down mid-join can do that, and the router
-#   would then never use that phone again. Each drive starts with all of them.
+# Start every boot with the car Wi-Fi off, before the network comes up.
+# /usr/sbin/car-wifi-switch turns it on once a phone gives the router internet.
 # shellcheck disable=SC2034 # read by /etc/rc.common
 START=15
 boot() {
@@ -13,8 +8,4 @@ boot() {
     uci -q set wireless.$ap.disabled='1'
   done
   uci commit wireless
-  for up in $(uci -q show travelmate | sed -n 's/^travelmate\.\(@uplink\[[0-9]*\]\)=uplink$/\1/p'); do
-    uci -q set "travelmate.$up.enabled=1"
-  done
-  uci commit travelmate
 }

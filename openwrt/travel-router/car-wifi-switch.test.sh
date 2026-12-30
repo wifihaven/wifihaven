@@ -26,7 +26,9 @@ cat > "${TMP}/bin/uci" <<'STUB'
 case "$1" in
   get) cat "$STUB_UCI/$2" 2>/dev/null || exit 1 ;;
   set) key="${2%%=*}"; printf '%s' "${2#*=}" > "$STUB_UCI/$key" ;;
-  commit) ;;
+  show) [ "$2" = travelmate ] && for f in "$STUB_UCI"/travelmate.*; do
+          [ -f "$f" ] && echo "${f##*/}='$(cat "$f")'"; done ;;
+  commit) echo "commit $2" >> "$STUB_LOG" ;;
 esac
 STUB
 # STUB_NET: ok (the probe gets a 200), http (any HTTP error status, e.g. a 503
@@ -133,6 +135,25 @@ for _ in 1 2; do STUB_UP="trm_wwan" STUB_SSID="Phone Hotspot" STUB_NET=down run;
 check "losing internet on the hotspot: still on after two readings" "$(disabled)" 0
 STUB_UP="trm_wwan" STUB_SSID="Phone Hotspot" STUB_NET=down run
 check "  and off at the third" "$(disabled)" 1
+
+# Travelmate turns an uplink off, and saves it, after three failed joins.
+uplink() { printf '%s' "$2" > "${STUB_UCI}/travelmate.@uplink[$1].enabled"; }
+enabled() { cat "${STUB_UCI}/travelmate.@uplink[$1].enabled"; }
+reset 1 "none 1"; uplink 0 0; uplink 1 1
+run
+check "no uplink: an uplink Travelmate gave up on is turned back on" "$(enabled 0)" 1
+check "  and the others are left on" "$(enabled 1)" 1
+check "  and it's written to the history" "$(grep -c 're-enabled Travelmate uplink @uplink\[0\]' "${CAR_WIFI_SWITCH_LOG}")" 1
+reset 1 "none 1"; uplink 0 0
+STUB_UP="trm_wwan" STUB_SSID="Phone Hotspot" STUB_NET=down run
+check "a phone link with no internet: turned back on too" "$(enabled 0)" 1
+reset 1 "none 1"; uplink 0 0
+STUB_UP="iphonewan" run
+check "with a working phone it's left alone" "$(enabled 0)" 0
+reset 1 "none 1"; uplink 0 1; uplink 1 1
+run
+check "nothing to turn back on: no write to the saved config" "$(grep -c 'commit travelmate' "${STUB_LOG}" || true)" 0
+rm -f "${STUB_UCI}"/travelmate.*
 
 reset 1 "none 1"
 STUB_UP="iphonewan" STUB_NET=http run
