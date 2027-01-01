@@ -62,7 +62,7 @@ object RouterMetricsServiceLive {
       version: Option[Map[String, String]],
   )
 
-  /** Info gauge: constant 1, with the running version as a label. */
+  /** Info gauge: 1 with the running version as a label, 0 once the router has moved off it. */
   private val AgentVersionGauge = "agent_version"
 
   /** Stable identity for a series: name + its agent-sent labels (sorted). */

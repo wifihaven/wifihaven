@@ -135,7 +135,7 @@ locals {
     # (major*10000+minor*100+patch). Rejected: the signal already exists, and adding a
     # metric to encode an ordering the alert does not actually need is the wrong trade.
     #
-    # HOW IT READS — `agent_version` is an info gauge (constant 1 carrying the version
+    # HOW IT READS — `agent_version` is an info gauge (1, or 0 once moved off, carrying the version
     # as a label), so a router that upgrades leaves BOTH series in the lookback window:
     # the version it left and the version it took. That history is the whole trick.
     #   inner  = the set of versions this router reported at any point in the last 30d,
@@ -230,13 +230,16 @@ locals {
     #     immediately rather than after 30d. Accepted because it is strictly downstream
     #     of an already-firing, already-unhandled W10 — the laggard has to have been
     #     lagging 24h+ for the new router to have anything to miss — and it clears when
-    #     that laggard is fixed. It does mean the FIRST notification after onboarding a
+    #     that laggard is fixed. A router that SKIPPED the release the laggard is stuck on
+    #     is named alongside it for the same reason. It does mean the FIRST notification after onboarding a
     #     household during an unresolved lag names the newest box on the fleet, so read
     #     the router_id against the version-distribution panel before running the
     #     runbook in the summary.
     #   - A router that is never online for 24h in a row (the car router) cannot hold this
     #     rule true for its `for`, so a genuinely stuck one is not caught here. Its
     #     version still shows on the router-fleet dashboard and the SPA's Routers page.
+    #     The same resets hide a stuck always-on peer while such a router is the ONLY
+    #     one on the newer version.
     w10 = {
       title    = "W10 Router stuck on an old agent version"
       expr     = "count by (router_id) (count by (router_id, version) (last_over_time(agent_version{env=\"prod\"}[30d])) and on (router_id) ((agent_version{env=\"prod\"} == 1) and on (router_id) (changes(agent_uptime_seconds{env=\"prod\"}[15m]) > 0)) and on (version) ((agent_version{env=\"prod\"} == 1) and on (router_id) (changes(agent_uptime_seconds{env=\"prod\"}[15m]) > 0))) < on() group_left() count(count by (version) ((agent_version{env=\"prod\"} == 1) and on (router_id) (changes(agent_uptime_seconds{env=\"prod\"}[15m]) > 0)))"
@@ -414,9 +417,9 @@ locals {
     #     comparison stays balanced and it goes quiet — the exact failure-mode
     #     inversion its own comment block documents, and the row already recorded
     #     as an uncovered gap in docs/design/alerting.md §8.
-    #   - W10 keys off `agent_version`, a never-cleared info gauge; per #2646 it
-    #     is not a health signal at all (both the 0.3.30 and 0.3.31 series report
-    #     1 at the same time), and it says nothing about the socket.
+    #   - W10 keys off `agent_version`, an info gauge that keeps its last value when a
+    #     router goes away; per #2646 it is not a health signal at all, and it says
+    #     nothing about the socket.
     #
     # WHY `ws_health_age_seconds` IS THE RIGHT SIGNAL, and this is the crux: it
     # rides a transport that SURVIVES the failure it reports. #2736 removes the

@@ -413,10 +413,17 @@ stated alongside.
   ```promql
   count by (router_id) (
     count by (router_id, version) (last_over_time(agent_version{env="prod"}[30d]))
-      and on (version) count by (version) (agent_version{env="prod"})
+      and on (router_id) LIVE
+      and on (version) LIVE
   )
     < on() group_left()
-  count(count by (version) (agent_version{env="prod"}))
+  count(count by (version) (LIVE))
+  ```
+  where `LIVE` (written out in full in the rule) is the version each *online*
+  router is running now:
+  ```promql
+  (agent_version{env="prod"} == 1)
+    and on (router_id) (changes(agent_uptime_seconds{env="prod"}[15m]) > 0)
   ```
 - Fire when the comparison yields any series (`> 0`) **for 24h**.
 - Rationale: a router that stops self-updating looks completely healthy — the
@@ -438,12 +445,11 @@ stated alongside.
   (`major*10000 + minor*100 + patch`). Rejected — the signal already exists,
   and adding a metric purely to encode an ordering the rule does not need is
   the wrong trade (§2).
-- **How it reads.** `agent_version` is an info gauge (constant `1` carrying the
-  version as a label), so a router that upgrades leaves *both* series in the
+- **How it reads.** `agent_version` is an info gauge (`1` for the version a router
+  last reported, `0` for one it moved off), so a router that upgrades leaves *both* series in the
   lookback window: the version it left and the version it took. That history is
   the whole trick. The inner term is the set of versions this router reported
-  in the last 30d intersected with the versions currently live anywhere in the
-  fleet; the right-hand term is how many distinct versions are live fleet-wide.
+  in the last 30d intersected with the versions `LIVE` anywhere in the fleet; the right-hand term is how many distinct versions are live fleet-wide.
   A router fires when some version a peer is running *right now* is one it has
   never run. That history is also what stands in for a version ordering: a
   rollout leader is not flagged because it ran the old version earlier in the
@@ -453,6 +459,12 @@ stated alongside.
   intersection (rather than a plain count-vs-count) matters — a laggard that
   upgraded once early in the window and then froze has two versions in history,
   and a bare cardinality comparison would miss it.
+- **Why `LIVE` has two filters.** `== 1`: without it, every version a router has
+  passed through counts as live until the API restarts, so a router that skips a
+  release fires while running the newest version (the 2026-12-31 false alarm).
+  `changes(agent_uptime_seconds[15m]) > 0`: the API keeps exporting the last
+  gauges of a router that is switched off, and a parked travel router is offline,
+  not stuck. Uptime climbs on every 60s push, so a flat one means nobody is there.
 - **`for: 24h`.** Updates run from an hourly jittered cron
   (`0 * * * * /usr/sbin/wifihaven-update --jitter`, `openwrt/Makefile:175`)
   whose jitter is capped at `WIFIHAVEN_UPDATE_JITTER_MAX`, default 600s
@@ -508,7 +520,10 @@ stated alongside.
   is what keeps the leader's memory of the superseded version alive), so the fix
   is a recording rule, tracked in
   [#2650](https://github.com/wifihaven/wifihaven/issues/2650).
-- **Known limits, all three accepted.** (1) Fleet-relative, so it cannot detect
+- **Known limits, all four accepted.** (4) Only online routers are compared, so a
+  router that is never online for 24h in a row cannot hold the rule true for its
+  `for`; and if such a router is the *only* one on the newer version, a stuck peer
+  is not flagged either, because the timer resets whenever it goes offline. (1) Fleet-relative, so it cannot detect
   a fleet where *every* router is stuck on the same old version — closing that
   needs a comparison against the published release rather than against peers.
   (2) If a split persists past the 30d lookback, the healthy router's memory of

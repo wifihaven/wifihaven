@@ -185,7 +185,7 @@
     {
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "title": "Agent versions across the fleet",
-      "description": "agent_version == 1, evaluated instant — one row per router showing the version it is currently running (info-gauge idiom: agent_version is a constant 1 carrying the version label). Instant (not range) so a version a router has moved off of drops out after Prometheus staleness (~5m) rather than lingering as in-window history — a range/timeseries view kept showing the pre-upgrade version next to the new one (#1457). During a rollout a router may briefly show two rows while the superseded series ages out.",
+      "description": "agent_version == 1, evaluated instant — one row per router showing the version it is currently running (info-gauge idiom: 1 for the running version; the API sets the series a router moved off to 0, which == 1 filters out). Instant (not range) so superseded versions do not linger as in-window history — a range/timeseries view kept showing the pre-upgrade version next to the new one (#1457). A router that is switched off keeps its last version here.",
       "type": "table",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
       "id": 6,
