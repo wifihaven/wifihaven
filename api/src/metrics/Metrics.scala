@@ -296,6 +296,8 @@ object MetricGuard {
     "ws_health_age_seconds"                       -> Set("router_id", "installation_id"),
     "agent_uptime_seconds"                        -> Set("router_id", "installation_id"),
     "agent_version"                               -> Set("version", "router_id", "installation_id"),
+    // Derived from the version the router reports, so alert W10 can order versions.
+    "agent_version_number"                        -> Set("router_id", "installation_id"),
     // #2381 — the local enforcement escape hatch. 1 = this router is in bypass
     // (all blocking + block-page DNAT torn down locally, e.g. via
     // wifihaven-disable / the LuCI toggle), 0 = normal enforcement. Reports the

@@ -17,15 +17,13 @@
 # removed in #2954 together with the responders and the Plain integration they watched. The W-numbers
 # are NOT reused or renumbered: alert titles and runbook references cite them.
 #
-# W10 (#2646) is a different case and the only rule here that is NOT a counter: it
-# is a set comparison over an info gauge, and it alerts on an ABSENCE (a router
-# that stopped updating) rather than on an error being counted. Read its own
-# comment block below before changing it.
+# W10 (#2646) is not a counter rule: it adds up the hours each router has been
+# online on an old agent version. Read its own comment block below before changing it.
 #
 # W14 (#2646 follow-up) is W10's ABSENCE ARM and the two must be read together.
 # W10 keys off the PRESENCE of an `agent_version` series per router, so it is
 # structurally blind to a router that reports nothing at all — the laggard just
-# vanishes from both sides of its comparison and the rule goes quiet. W14 covers
+# vanishes from the comparison and the rule goes quiet. W14 covers
 # exactly that door: it compares how many routers are REPORTING against how many
 # are CONNECTED. Do not fold them into one rule; they need different reference
 # signals and different `for` durations.
@@ -58,7 +56,7 @@
 locals {
   # Keyed w1..w20 (stable resource addressing). `window_s` bounds the data fetch
   # and must cover the rate/increase window in `expr` (for W10, its
-  # `last_over_time` lookback; W14 and W15 have no range selector at all and take
+  # 14d subquery; W14 and W15 have no range selector at all and take
   # the file minimum). `paused` ships W5 off.
   warning_rules = {
     w1 = {
@@ -118,130 +116,63 @@ locals {
       paused   = false
       summary  = "One tenant's slice of an all-tenant rollup tick was skipped (#2553), so that household's screen time has stopped updating while the run itself still records status=ok — W1 CANNOT catch this. Never self-heals for reason=settings_read, which is almost always a household with no household_settings row (#2386, a provisioning bug): every tick will skip it again. Find the household id in the ERROR log (`... tick skipped household N`) — it is deliberately not a metric label. See the rollup-health dashboard."
     }
-    # W10 (#2646) — a router that silently STOPPED SELF-UPDATING. The agent keeps
-    # running, enforcing, reporting usage and refreshing last_seen_at; it just never
-    # installs another package. Nothing today surfaces that, because the failure is an
-    # absence. It matters beyond feature drift: the agent is how security fixes reach
-    # the fleet (#2078 package signing), so a stuck router never receives one. Found
-    # live during #2527's prod validation — router 3498967e sat four days on 0.3.26
-    # while f04dd490, same fleet and same release channel, took 0.3.27 within the hour.
+    # W10 (#2646) — a router is running an OLD agent version and is not updating. The
+    # agent keeps enforcing and reporting, so nothing else surfaces it, and the agent is
+    # how security fixes reach the fleet (#2078). Found live when router 3498967e sat
+    # four days on 0.3.26 while its peer took 0.3.27 within the hour.
     #
-    # SHAPE — update staleness, not version skew, and deliberately NOT a pinned target
-    # version. A hardcoded "current version" in an alert rule is stale-by-construction:
-    # it is exactly the class of forgotten-to-bump failure this rule exists to catch.
-    # The other candidate (#2646's option (a), rank routers by version and alert on
-    # anything below max) needs a semver ORDERING, which Prometheus cannot do on a
-    # label string — it would require emitting a new numeric companion gauge
-    # (major*10000+minor*100+patch). Rejected: the signal already exists, and adding a
-    # metric to encode an ordering the alert does not actually need is the wrong trade.
+    # HOW IT READS — per router, hours spent ONLINE on its current version while a newer
+    # one was running somewhere in the fleet. Fires above 3.
+    #   - "old": `agent_version_number` (one series per router, set by RouterMetricsService
+    #     from the version it reports) is below the highest in the fleet. No version is
+    #     pinned here, and a router that skips a release is not old.
+    #   - "on its current version": `agent_version == 1`. The API sets the series a router
+    #     moved off to 0. Counting per version restarts the clock at every update.
+    #   - "online": `agent_uptime_seconds` is climbing. The API keeps exporting a
+    #     switched-off router's last gauges, and time parked is not time it could update.
+    #     Agents push every 60s. Keep this window short: a router counts as online for that
+    #     long after it goes off, once per trip.
     #
-    # HOW IT READS — `agent_version` is an info gauge (constant 1 carrying the version
-    # as a label), so a router that upgrades leaves BOTH series in the lookback window:
-    # the version it left and the version it took. That history is the whole trick.
-    #   inner  = the set of versions this router reported at any point in the last 30d,
-    #            intersected (`and on (version)`) with the versions CURRENTLY live
-    #            anywhere in the fleet.
-    #   right  = how many distinct versions are currently live fleet-wide.
-    # Fire when a router's intersection is SMALLER than the fleet's current version set
-    # — i.e. some version a peer is running right now is one this router has never run.
-    # A router that took the upgrade has both in its history and does not fire; a router
-    # that missed it has only the old one and does. That is also what stands in for a
-    # version ordering: a rollout leader is not flagged, because it ran the old version
-    # earlier in the window and so still intersects it. Note precisely what that rests
-    # on — the leader's REMEMBERED history, not any property of the version numbers. A
-    # router with no pre-split history (newly enrolled, or re-enrolled onto a fresh
-    # router_id) has only its current version and WILL be flagged while a laggard is
-    # outstanding; see known limit (3). The rule cannot order versions, and does not
-    # pretend to.
-    # The intersection (rather than a plain count-vs-count) matters: a laggard that
-    # upgraded once early in the window and then froze has TWO versions in history, and
-    # a bare cardinality comparison would miss it.
+    # WHY ONLINE HOURS, ADDED UP OVER 14d, AND NOT `for` — a car router is only online for
+    # a drive at a time, so a condition that must hold without a break never fires for it
+    # (decided by the operator 2026-12-31). Once over the line it keeps firing while the
+    # router is switched off, until the router reports the new version. An API restart
+    # forgets a switched-off router, so a deploy clears it until the router is next online.
     #
-    # WHY for = 24h — updates run from an hourly jittered cron
-    # (`0 * * * * /usr/sbin/wifihaven-update --jitter`, openwrt/Makefile:175) whose jitter
-    # is capped at WIFIHAVEN_UPDATE_JITTER_MAX, default 600s
-    # (openwrt/files/usr/sbin/wifihaven-update:63), so worst-case rollout skew is ~70min.
-    # A day of grace is an order of magnitude past that and still catches
-    # "stopped forever", which is the actual condition. A rule that pages during every
-    # release trains the operator to ignore the one signal that matters. Verified against
-    # prod: the expression went true ~1h after 0.3.27 shipped (release createdAt
-    # 2026-08-05T15:07:17Z) and stayed continuously true, no gaps, for 3.5 days for
-    # 3498967e only — until that router finally took 0.3.27 on 2026-08-09, at which point
-    # it went empty again. Both edges of the real incident, which is the validation.
+    # WHY 3 HOURS — updates run hourly (openwrt/Makefile:165) with up to 600s of jitter
+    # (openwrt/files/usr/sbin/wifihaven-update), so an online router takes a release within
+    # about 70 minutes. 3h is at least two missed attempts when online without a break.
     #
-    # CARDINALITY — `agent_version` carries `router_id`, which is per-router and so
-    # unbounded in principle. This sits OUTSIDE the bounded-label-enum rule in
-    # docs/process/instrumentation.md because the label is agent-pushed, not
-    # server-derived, and the metric predates this rule (api/src/metrics/Metrics.scala
-    # allowlists version/router_id/installation_id). Fine at current fleet size; this
-    # note exists so whoever reads it at 500 routers knows it was weighed, not missed.
+    # CARDINALITY — `router_id` is per-router. Accepted: the version gauges follow the
+    # agent's own push, one or a few series per router (Metrics.scala allowlists the labels).
     #
-    # NO-DATA IS THE HEALTHY STATE, and that is why no_data_state = OK below is required
-    # rather than merely inherited from the group template. A comparison filter returns
-    # NOTHING when no router is lagging, so the steady state of a healthy fleet is an
-    # empty vector; any other no_data_state would fire continuously. The cost is that
-    # W10 also reads healthy if `agent_version` stops being emitted fleet-wide, and that
-    # gap is REAL — do not assume C7/C4 cover it. C7 (agent_connected_routers < 1) is
-    # computed from routers.last_seen_at, which the metrics-batch path never writes:
-    # routerRepo.touch is called from the snapshot poll (RouterRoutes.scala:85), usage/
-    # event ingest (RouterIngestService.scala:92,154) and the ws heartbeat
-    # (RouterWsRoutes.scala:306), not from RouterMetricsRoutes — so an agent that keeps
-    # polling policy while its metrics push dies still reads connected. C4
-    # (router_metrics_batches_total success ratio) is a ratio, and a TOTAL stop leaves
-    # nothing to divide — empty or NaN, either way it lands in no-data → OK; it catches a
-    # degraded ingest, not a silent one. Which leaves
-    # "metrics stop while the agent looks alive" uncovered, with W10 itself silently off
-    # — the #2546 shape. Fixing it wants a separate absent(agent_version) liveness rule,
-    # tracked in #2654 rather than folded in here.
+    # NO-DATA IS THE HEALTHY STATE — no router is old, so the query returns nothing;
+    # no_data_state = OK is required. A router that stops pushing metrics is W14's job.
     #
-    # QUERY COST — this is the one dimension that does not scale, and it is a DIFFERENT
-    # axis from the cardinality note above. The scrape interval is 30s (deploy/alloy/
-    # config.alloy), so a [30d] lookback fetches ~86,400 samples per series per
-    # evaluation, on a 60s group interval; every other rule in this file uses window_s
-    # between 300 and 3600. Fine at today's fleet, ~43M samples/eval at 500 routers, and
-    # a query rejected on a sample limit lands in exec_err_state = "Error" — visible but
-    # NOT notifying, i.e. the detector goes dark exactly when it is most needed. The
-    # lookback is not free to shorten (it is what keeps the leader's memory of the
-    # superseded version alive), so the fix is a recording rule, tracked in #2650.
-    #
-    # KNOWN LIMITS, all three accepted:
-    #   - Fleet-relative, so it CANNOT detect a fleet where every router is stuck on the
-    #     same old version. Closing that needs a comparison against the published
-    #     release (a GitHub-release-derived series), not a peer comparison.
-    #   - If a split persists past the 30d lookback, the healthy router's memory of the
-    #     old version ages out and it flags too — noisy, but only after a month of an
-    #     unfixed W10, and it clears the moment the laggard catches up.
-    #   - A router with NO PRE-SPLIT HISTORY flags while a laggard is outstanding: a
-    #     newly enrolled household, or a box re-enrolled onto a fresh router_id, has only
-    #     its current version in the window, so it cannot intersect the laggard's. It is
-    #     structurally in the same position as a router whose lookback aged out, just
-    #     immediately rather than after 30d. Accepted because it is strictly downstream
-    #     of an already-firing, already-unhandled W10 — the laggard has to have been
-    #     lagging 24h+ for the new router to have anything to miss — and it clears when
-    #     that laggard is fixed. It does mean the FIRST notification after onboarding a
-    #     household during an unresolved lag names the newest box on the fleet, so read
-    #     the router_id against the version-distribution panel before running the
-    #     runbook in the summary.
+    # KNOWN LIMITS:
+    #   - "Newest" means newest in the fleet, not newest published, so it cannot see a
+    #     fleet where EVERY router is stuck on the same version.
+    #   - If a release is pulled and the fleet rolls back, a router still reporting (or
+    #     switched off on) the pulled version makes the rest read as old.
+    #   - A router whose version is missing or not X.Y.Z has no number and is not compared.
+    #     The API logs a warning when that router's agent starts.
+    #   - The 14d subquery grows with fleet size; a recording rule is tracked in #2650.
     w10 = {
       title    = "W10 Router stuck on an old agent version"
-      expr     = "count by (router_id) (count by (router_id, version) (last_over_time(agent_version{env=\"prod\"}[30d])) and on (version) count by (version) (agent_version{env=\"prod\"})) < on() group_left() count(count by (version) (agent_version{env=\"prod\"}))"
-      window_s = 2592000
-      # gt = 0 is a PRESENCE test, not a tunable threshold: the comparison filter returns
-      # the left-hand value, which is a count of intersected versions and is therefore >= 1
-      # whenever the series exists at all (a router always intersects its own live version).
-      # The rule fires on the series existing. There is no knob here to tune — tune `for`.
-      gt      = 0
-      for     = "24h"
-      paused  = false
-      summary = "A router has not taken an agent update that the rest of the fleet already has, for a full day — it is running a version no peer is on and has never reported the version they are on. The agent otherwise looks healthy (last_seen_at fresh, policy applied, usage reported), which is why nothing else catches this. It will never receive a security fix until someone intervenes. FIRST, confirm which router is actually the odd one out on the router-fleet dashboard's version-distribution panel: a household enrolled while another router was already lagging has no pre-split history and gets named here too (known limit 3 on the rule) — the box to fix is the one on the OLDER version. Then on that box, run `wifihaven-update` by hand and read the failure. A common cause is a missing /etc/wifihaven/keys/release.pub (signature verification fails closed, #2078) after a pre-#2559 uninstall/reinstall (#2554)."
+      expr     = "max by (router_id, version) (count_over_time((((agent_version{env=\"prod\"} == 1) and on (router_id) (agent_version_number{env=\"prod\"} < scalar(max(agent_version_number{env=\"prod\"})))) and on (router_id) (changes(agent_uptime_seconds{env=\"prod\"}[5m]) > 0))[14d:5m]) * 5 / 60 and on (router_id, version) ((agent_version{env=\"prod\"} == 1) and on (router_id) (agent_version_number{env=\"prod\"} < scalar(max(agent_version_number{env=\"prod\"})))))"
+      window_s = 1209600
+      gt       = 3 # hours online on an old version
+      for      = "10m"
+      paused   = false
+      summary  = "A router has been online for more than 3 hours in total on an old agent version while a newer one is running elsewhere in the fleet, so its hourly self-update is not working. The router_id and version labels name it. It still enforces and reports, but it will not receive fixes until someone intervenes. On that router, run `wifihaven-update` by hand and read the failure. A common cause is a missing /etc/wifihaven/keys/release.pub (signature verification fails closed, #2078) after a pre-#2559 uninstall/reinstall (#2554). A router that is only online for short trips may just have missed the hourly check; running the command fixes that too."
     }
     # W14 (#2646 follow-up) — W10's ABSENCE ARM. A router that is CONNECTED to us and
     # pushing nothing. Read this with W10's block above; the two cover opposite failure
     # doors and neither subsumes the other.
     #
-    # THE GAP W10 CANNOT SEE. W10 compares a router's remembered version history against
-    # the fleet's live version set, so every term on both sides is derived from
-    # `agent_version` — a series only present for a router that is PUSHING. A router that
+    # THE GAP W10 CANNOT SEE. W10 compares the version each router reports
+    # against the highest in the fleet, so every term is derived from
+    # gauges the agent pushes, present only for a router that is PUSHING. A router that
     # stops pushing does not become a laggard in W10's eyes; it disappears from the
     # comparison entirely and W10 goes quiet. That is not hypothetical. On 2026-08-15,
     # prod held `router_ws_connections_active = 2` (both routers with a live socket, and
@@ -356,12 +287,11 @@ locals {
     # the largest benign run by 7.2x and the metrics push interval by 360x, so no restart,
     # reboot, agent upgrade or scrape gap can reach it; it would have fired ONCE in that
     # fortnight, on the 17.25h event, which is the genuine failure. Shorter would page on
-    # the 0.83h dip. Longer (W10's 24h) would have missed the 17.25h outage entirely, and
-    # that is the difference in condition: W10 detects "stopped updating forever", which
-    # is a days-scale fact, while this detects "stopped talking", where six hours of
+    # the 0.83h dip. Longer (24h) would have missed the 17.25h outage entirely.
+    # This detects "stopped talking", where six hours of
     # silence from a box that is holding a socket open is already anomalous.
     #
-    # QUERY COST — unlike W10 this has no range selector at all: two instant gauge reads
+    # QUERY COST — this has no range selector at all: two instant gauge reads
     # per evaluation, so `window_s` takes the file minimum and the #2650 recording-rule
     # concern does not apply here.
     w14 = {
@@ -399,9 +329,9 @@ locals {
     #     comparison stays balanced and it goes quiet — the exact failure-mode
     #     inversion its own comment block documents, and the row already recorded
     #     as an uncovered gap in docs/design/alerting.md §8.
-    #   - W10 keys off `agent_version`, a never-cleared info gauge; per #2646 it
-    #     is not a health signal at all (both the 0.3.30 and 0.3.31 series report
-    #     1 at the same time), and it says nothing about the socket.
+    #   - W10 keys off `agent_version`, an info gauge that keeps its last value when a
+    #     router goes away; per #2646 it is not a health signal at all, and it says
+    #     nothing about the socket.
     #
     # WHY `ws_health_age_seconds` IS THE RIGHT SIGNAL, and this is the crux: it
     # rides a transport that SURVIVES the failure it reports. #2736 removes the

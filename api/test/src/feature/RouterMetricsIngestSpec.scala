@@ -2,7 +2,7 @@ package wifihaven.api.feature
 
 import wifihaven.api.MetricsConfig
 import wifihaven.api.db.*
-import wifihaven.api.metrics.{AppMetrics, RouterMetricsService}
+import wifihaven.api.metrics.{AppMetrics, RouterMetricsService, RouterMetricsServiceLive}
 import wifihaven.api.routes.*
 import wifihaven.shared.*
 import wifihaven.shared.types.*
@@ -379,6 +379,63 @@ object RouterMetricsIngestSpec
           s"""router_id="${rid.value.toString}"""",
           "200",
         ).contains(105.0),
+      )
+    },
+    test("versionNumber orders versions numerically and rejects anything that is not X.Y.Z") {
+      import RouterMetricsServiceLive.versionNumber
+      val ascending = List("0.3.9", "0.3.50", "0.4.0", "1.0.0").flatMap(versionNumber)
+      assertTrue(
+        ascending.size == 4,
+        ascending == ascending.sorted,
+        versionNumber("0.3.50-dev.abc123") == versionNumber("0.3.50"),
+        List("", "unknown", "0.3", "0.3.x").flatMap(versionNumber).isEmpty,
+      )
+    },
+    test("an agent update retires the version the router left: exactly one agent_version reads 1") {
+      for {
+        _               <- cleanDb
+        routerRepo      <- ZIO.service[RouterRepo]
+        svc             <- RouterMetricsService.make(routerRepo)
+        (rid, tok)      <- newRouter("r-upgrade")
+        (peer, peerTok) <- newRouter("r-upgrade-peer")
+        routes = RouterMetricsRoutes.routes(new RouterAuthLive(routerRepo), svc)
+        // The agent restarts to take an update, so agentStartedAt changes with the version.
+        batch  = (id: RouterId, startedAt: String, version: String) =>
+          batchJson(
+            id,
+            startedAt,
+            gauges = List(MetricGauge("agent_version", Map("version" -> version), 1)),
+            agentVersion = version,
+          )
+        value  = (body: String, id: RouterId, version: String) =>
+          seriesValue(
+            body,
+            "agent_version",
+            s"""router_id="${id.value}"""",
+            s"""version="$version"""",
+          )
+        number = (body: String, id: RouterId) =>
+          seriesValue(body, "agent_version_number", s"""router_id="${id.value}"""")
+        _      <- post(routes, peerTok, batch(peer, "2026-05-30T09:00:00Z", "0.3.47"))
+        _      <- post(routes, tok, batch(rid, "2026-05-30T09:00:00Z", "0.3.47"))
+        _      <- post(routes, tok, batch(rid, "2026-05-30T12:00:00Z", "0.3.50"))
+        _      <- tickPublisher
+        after  <- scrape.catchAll(r => r.body.asString.orDie)
+        // A rollback must bring the older series back to 1 and retire the newer one.
+        _      <- post(routes, tok, batch(rid, "2026-05-30T13:00:00Z", "0.3.47"))
+        _      <- tickPublisher
+        rolled <- scrape.catchAll(r => r.body.asString.orDie)
+      } yield assertTrue(
+        value(after, rid, "0.3.50").contains(1.0),
+        // The number orders versions: the upgraded router reads above its peer.
+        number(after, rid).contains(3050.0),
+        number(after, peer).contains(3047.0),
+        number(rolled, rid).contains(3047.0),
+        value(after, rid, "0.3.47").contains(0.0),
+        // Another router still on the old version is untouched.
+        value(after, peer, "0.3.47").contains(1.0),
+        value(rolled, rid, "0.3.47").contains(1.0),
+        value(rolled, rid, "0.3.50").contains(0.0),
       )
     },
     test("unknown name / forbidden label is dropped and counted in metrics_rejected_total") {

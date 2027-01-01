@@ -51,13 +51,34 @@ object RouterMetricsServiceLive {
    * Per-router re-basing state. `generation` is the agent's `agentStartedAt`; on change the agent
    * restarted and all of its cumulative values reset to zero, so the baselines drop. `counters`
    * maps a series key to its last reported cumulative value; `histograms` maps a series key to its
-   * last reported per-`le` cumulative bucket counts.
+   * last reported per-`le` cumulative bucket counts. `version` is the label set of the
+   * `agent_version` series this router last reported; unlike the baselines it survives an agent
+   * restart, because a restart is exactly when the version changes.
    */
   final case class RouterState(
       generation: String,
       counters: Map[String, Double],
       histograms: Map[String, Map[String, Double]],
+      version: Option[Map[String, String]],
   )
+
+  /** Info gauge: 1 with the running version as a label, 0 once the router has moved off it. */
+  private val AgentVersionGauge = "agent_version"
+
+  /**
+   * `"0.3.50"` → 3050 (`major*1000000 + minor*1000 + patch`), so versions compare as numbers.
+   * Anything after the patch is ignored; an unparseable version yields None.
+   */
+  private[api] def versionNumber(version: String): Option[Double] =
+    version match {
+      case s"$major.$minor.$rest" =>
+        for {
+          ma <- major.toIntOption
+          mi <- minor.toIntOption
+          pa <- rest.takeWhile(_.isDigit).toIntOption
+        } yield ma * 1000000.0 + mi * 1000.0 + pa
+      case _                      => None
+    }
 
   /** Stable identity for a series: name + its agent-sent labels (sorted). */
   private[metrics] def seriesKey(name: String, labels: Map[String, String]): String =
@@ -135,6 +156,31 @@ final class RouterMetricsServiceLive(
         .fromIterable(batch.gauges)
         .map(g => MetricGuard.gauge(g.name, g.labels + ("router_id" -> rid), g.value))
 
+    // An upgrade moves the router to a NEW `agent_version` series, and the registry keeps exporting
+    // the old one until the API restarts, so the router would read as running both versions. Zero
+    // the series it left: `agent_version == 1` is then exactly the version each router last
+    // reported, which is what alert W10 and the fleet dashboard select on. (ZIO's registry has no
+    // public way to remove a series.)
+    val newVersion    =
+      batch.gauges.find(_.name == AgentVersionGauge).map(_.labels).orElse(prev.flatMap(_.version))
+    val retireVersion =
+      Chunk
+        .fromIterable(prev.flatMap(_.version).filterNot(newVersion.contains))
+        .map(ls => MetricGuard.gauge(AgentVersionGauge, ls + ("router_id" -> rid), 0.0))
+
+    val versionEffect =
+      versionNumber(batch.agentVersion) match {
+        case Some(n) => MetricGuard.gauge("agent_version_number", Map("router_id" -> rid), n)
+        // Once per agent start, not on every 60 s push.
+        case None    =>
+          ZIO
+            .logWarning(
+              s"router metrics: router=$rid reports version '${batch.agentVersion}', which is not X.Y.Z; alert W10 cannot compare it",
+            )
+            .unless(sameGen)
+            .unit
+      }
+
     val (newHst, hstEffects) =
       batch.histograms.foldLeft((baseHst, Chunk.empty[UIO[Unit]])) { case ((acc, effs), h) =>
         val key                   = seriesKey(h.name, h.labels)
@@ -142,8 +188,11 @@ final class RouterMetricsServiceLive(
         (acc.updated(key, nowCumulative), effs :+ emit)
       }
 
-    val effect = ZIO.collectAllDiscard(ctrEffects ++ gaugeEffects ++ hstEffects)
-    (effect, all.updated(batch.routerId, RouterState(batch.agentStartedAt, newCtr, newHst)))
+    val effect = ZIO.collectAllDiscard(
+      (ctrEffects ++ retireVersion ++ gaugeEffects ++ hstEffects) :+ versionEffect,
+    )
+    val next   = RouterState(batch.agentStartedAt, newCtr, newHst, newVersion)
+    (effect, all.updated(batch.routerId, next))
   }
 
   /**
