@@ -381,6 +381,47 @@ object RouterMetricsIngestSpec
         ).contains(105.0),
       )
     },
+    test("an agent update retires the version the router left: exactly one agent_version reads 1") {
+      for {
+        _          <- cleanDb
+        routerRepo <- ZIO.service[RouterRepo]
+        svc        <- RouterMetricsService.make(routerRepo)
+        (rid, tok) <- newRouter("r-upgrade")
+        (peer, peerTok) <- newRouter("r-upgrade-peer")
+        routes = RouterMetricsRoutes.routes(new RouterAuthLive(routerRepo), svc)
+        // The agent restarts to take an update, so agentStartedAt changes with the version.
+        batch  = (id: RouterId, startedAt: String, version: String) =>
+          batchJson(
+            id,
+            startedAt,
+            gauges = List(MetricGauge("agent_version", Map("version" -> version), 1)),
+            agentVersion = version,
+          )
+        value  = (body: String, id: RouterId, version: String) =>
+          seriesValue(
+            body,
+            "agent_version",
+            s"""router_id="${id.value}"""",
+            s"""version="$version"""",
+          )
+        _      <- post(routes, peerTok, batch(peer, "2026-05-30T09:00:00Z", "0.3.47"))
+        _      <- post(routes, tok, batch(rid, "2026-05-30T09:00:00Z", "0.3.47"))
+        _      <- post(routes, tok, batch(rid, "2026-05-30T12:00:00Z", "0.3.50"))
+        _      <- tickPublisher
+        after  <- scrape.catchAll(r => r.body.asString.orDie)
+        // A rollback must bring the older series back to 1 and retire the newer one.
+        _      <- post(routes, tok, batch(rid, "2026-05-30T13:00:00Z", "0.3.47"))
+        _      <- tickPublisher
+        rolled <- scrape.catchAll(r => r.body.asString.orDie)
+      } yield assertTrue(
+        value(after, rid, "0.3.50").contains(1.0),
+        value(after, rid, "0.3.47").contains(0.0),
+        // Another router still on the old version is untouched.
+        value(after, peer, "0.3.47").contains(1.0),
+        value(rolled, rid, "0.3.47").contains(1.0),
+        value(rolled, rid, "0.3.50").contains(0.0),
+      )
+    },
     test("unknown name / forbidden label is dropped and counted in metrics_rejected_total") {
       for {
         _          <- cleanDb
