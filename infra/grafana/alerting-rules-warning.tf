@@ -142,6 +142,18 @@ locals {
     #            intersected (`and on (version)`) with the versions CURRENTLY live
     #            anywhere in the fleet.
     #   right  = how many distinct versions are currently live fleet-wide.
+    # "CURRENTLY live" means `agent_version == 1` on a router whose agent is reporting:
+    #   - `== 1`: the API zeroes the series a router moved off (RouterMetricsService).
+    #     Without that, every version a router has passed through stays "live" until the
+    #     API restarts, so a router that SKIPPED a release fires forever while running
+    #     the newest version. That is the 2026-12-31 false alarm: 0.3.47 -> 0.3.50
+    #     after peers had been through 0.3.49.
+    #   - `changes(agent_uptime_seconds[15m]) > 0`: the API also keeps exporting the last
+    #     gauges of a router that is switched OFF. Uptime climbs on every 60s push, so a
+    #     flat one means nobody is there. A travel router parked in a car is offline, not
+    #     stuck, and its last version must not count as one the fleet is running.
+    # The 30d history keeps the zeroed series on purpose: having BEEN on a version is
+    # what it records.
     # Fire when a router's intersection is SMALLER than the fleet's current version set
     # — i.e. some version a peer is running right now is one this router has never run.
     # A router that took the upgrade has both in its history and does not fire; a router
@@ -204,7 +216,7 @@ locals {
     # lookback is not free to shorten (it is what keeps the leader's memory of the
     # superseded version alive), so the fix is a recording rule, tracked in #2650.
     #
-    # KNOWN LIMITS, all three accepted:
+    # KNOWN LIMITS, all four accepted:
     #   - Fleet-relative, so it CANNOT detect a fleet where every router is stuck on the
     #     same old version. Closing that needs a comparison against the published
     #     release (a GitHub-release-derived series), not a peer comparison.
@@ -222,9 +234,12 @@ locals {
     #     household during an unresolved lag names the newest box on the fleet, so read
     #     the router_id against the version-distribution panel before running the
     #     runbook in the summary.
+    #   - A router that is never online for 24h in a row (the car router) cannot hold this
+    #     rule true for its `for`, so a genuinely stuck one is not caught here. Its
+    #     version still shows on the router-fleet dashboard and the SPA's Routers page.
     w10 = {
       title    = "W10 Router stuck on an old agent version"
-      expr     = "count by (router_id) (count by (router_id, version) (last_over_time(agent_version{env=\"prod\"}[30d])) and on (version) count by (version) (agent_version{env=\"prod\"})) < on() group_left() count(count by (version) (agent_version{env=\"prod\"}))"
+      expr     = "count by (router_id) (count by (router_id, version) (last_over_time(agent_version{env=\"prod\"}[30d])) and on (router_id) ((agent_version{env=\"prod\"} == 1) and on (router_id) (changes(agent_uptime_seconds{env=\"prod\"}[15m]) > 0)) and on (version) ((agent_version{env=\"prod\"} == 1) and on (router_id) (changes(agent_uptime_seconds{env=\"prod\"}[15m]) > 0))) < on() group_left() count(count by (version) ((agent_version{env=\"prod\"} == 1) and on (router_id) (changes(agent_uptime_seconds{env=\"prod\"}[15m]) > 0)))"
       window_s = 2592000
       # gt = 0 is a PRESENCE test, not a tunable threshold: the comparison filter returns
       # the left-hand value, which is a count of intersected versions and is therefore >= 1

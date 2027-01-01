@@ -383,10 +383,10 @@ object RouterMetricsIngestSpec
     },
     test("an agent update retires the version the router left: exactly one agent_version reads 1") {
       for {
-        _          <- cleanDb
-        routerRepo <- ZIO.service[RouterRepo]
-        svc        <- RouterMetricsService.make(routerRepo)
-        (rid, tok) <- newRouter("r-upgrade")
+        _               <- cleanDb
+        routerRepo      <- ZIO.service[RouterRepo]
+        svc             <- RouterMetricsService.make(routerRepo)
+        (rid, tok)      <- newRouter("r-upgrade")
         (peer, peerTok) <- newRouter("r-upgrade-peer")
         routes = RouterMetricsRoutes.routes(new RouterAuthLive(routerRepo), svc)
         // The agent restarts to take an update, so agentStartedAt changes with the version.
