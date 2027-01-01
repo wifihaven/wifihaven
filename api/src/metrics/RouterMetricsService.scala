@@ -69,7 +69,7 @@ object RouterMetricsServiceLive {
    * `"0.3.50"` → 3050 (`major*1000000 + minor*1000 + patch`), so versions compare as numbers.
    * Anything after the patch is ignored; an unparseable version yields None.
    */
-  private[metrics] def versionNumber(version: String): Option[Double] =
+  private[api] def versionNumber(version: String): Option[Double] =
     version match {
       case s"$major.$minor.$rest" =>
         for {
@@ -169,9 +169,17 @@ final class RouterMetricsServiceLive(
         .map(ls => MetricGuard.gauge(AgentVersionGauge, ls + ("router_id" -> rid), 0.0))
 
     val versionEffect =
-      Chunk
-        .fromIterable(versionNumber(batch.agentVersion))
-        .map(n => MetricGuard.gauge("agent_version_number", Map("router_id" -> rid), n))
+      versionNumber(batch.agentVersion) match {
+        case Some(n) => MetricGuard.gauge("agent_version_number", Map("router_id" -> rid), n)
+        // Once per agent start, not on every 60 s push.
+        case None    =>
+          ZIO
+            .logWarning(
+              s"router metrics: router=$rid reports version '${batch.agentVersion}', which is not X.Y.Z; alert W10 cannot compare it",
+            )
+            .unless(sameGen)
+            .unit
+      }
 
     val (newHst, hstEffects) =
       batch.histograms.foldLeft((baseHst, Chunk.empty[UIO[Unit]])) { case ((acc, effs), h) =>
@@ -181,7 +189,7 @@ final class RouterMetricsServiceLive(
       }
 
     val effect = ZIO.collectAllDiscard(
-      ctrEffects ++ retireVersion ++ gaugeEffects ++ versionEffect ++ hstEffects,
+      (ctrEffects ++ retireVersion ++ gaugeEffects ++ hstEffects) :+ versionEffect,
     )
     val next   = RouterState(batch.agentStartedAt, newCtr, newHst, newVersion)
     (effect, all.updated(batch.routerId, next))

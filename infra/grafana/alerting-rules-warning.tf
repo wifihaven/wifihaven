@@ -130,18 +130,21 @@ locals {
     #     moved off to 0. Counting per version restarts the clock at every update.
     #   - "online": `agent_uptime_seconds` is climbing. The API keeps exporting a
     #     switched-off router's last gauges, and time parked is not time it could update.
+    #     Agents push every 60s. Keep this window short: a router counts as online for that
+    #     long after it goes off, once per trip.
     #
     # WHY ONLINE HOURS, ADDED UP OVER 14d, AND NOT `for` — a car router is only online for
     # a drive at a time, so a condition that must hold without a break never fires for it
     # (decided by the operator 2026-12-31). Once over the line it keeps firing while the
-    # router is switched off, until the router reports the new version.
+    # router is switched off, until the router reports the new version. An API restart
+    # forgets a switched-off router, so a deploy clears it until the router is next online.
     #
     # WHY 3 HOURS — updates run hourly (openwrt/Makefile:165) with up to 600s of jitter
     # (openwrt/files/usr/sbin/wifihaven-update), so an online router takes a release within
     # about 70 minutes. 3h is at least two missed attempts when online without a break.
     #
-    # CARDINALITY — `router_id` is per-router. Accepted: both gauges come from the agent's
-    # own push, one or a few series per router (Metrics.scala allowlists the labels).
+    # CARDINALITY — `router_id` is per-router. Accepted: the version gauges follow the
+    # agent's own push, one or a few series per router (Metrics.scala allowlists the labels).
     #
     # NO-DATA IS THE HEALTHY STATE — no router is old, so the query returns nothing;
     # no_data_state = OK is required. A router that stops pushing metrics is W14's job.
@@ -151,10 +154,12 @@ locals {
     #     fleet where EVERY router is stuck on the same version.
     #   - If a release is pulled and the fleet rolls back, a router still reporting (or
     #     switched off on) the pulled version makes the rest read as old.
+    #   - A router whose version is missing or not X.Y.Z has no number and is not compared.
+    #     The API logs a warning when that router's agent starts.
     #   - The 14d subquery grows with fleet size; a recording rule is tracked in #2650.
     w10 = {
       title    = "W10 Router stuck on an old agent version"
-      expr     = "max by (router_id, version) (count_over_time((((agent_version{env=\"prod\"} == 1) and on (router_id) (agent_version_number{env=\"prod\"} < scalar(max(agent_version_number{env=\"prod\"})))) and on (router_id) (changes(agent_uptime_seconds{env=\"prod\"}[15m]) > 0))[14d:5m]) * 5 / 60 and on (router_id, version) ((agent_version{env=\"prod\"} == 1) and on (router_id) (agent_version_number{env=\"prod\"} < scalar(max(agent_version_number{env=\"prod\"})))))"
+      expr     = "max by (router_id, version) (count_over_time((((agent_version{env=\"prod\"} == 1) and on (router_id) (agent_version_number{env=\"prod\"} < scalar(max(agent_version_number{env=\"prod\"})))) and on (router_id) (changes(agent_uptime_seconds{env=\"prod\"}[5m]) > 0))[14d:5m]) * 5 / 60 and on (router_id, version) ((agent_version{env=\"prod\"} == 1) and on (router_id) (agent_version_number{env=\"prod\"} < scalar(max(agent_version_number{env=\"prod\"})))))"
       window_s = 1209600
       gt       = 3 # hours online on an old version
       for      = "10m"

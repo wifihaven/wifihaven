@@ -418,7 +418,7 @@ stated alongside.
 
   max by (router_id, version) (
     count_over_time(
-      (OLD and on (router_id) (changes(agent_uptime_seconds{env="prod"}[15m]) > 0))[14d:5m]
+      (OLD and on (router_id) (changes(agent_uptime_seconds{env="prod"}[5m]) > 0))[14d:5m]
     ) * 5 / 60
     and on (router_id, version) OLD
   )
@@ -432,7 +432,8 @@ stated alongside.
   at a time, so a condition that must hold for a day never fires for it. Hours add
   up over 14 days, and restart whenever the router changes version. Once over the
   line the alert stays on while the router is switched off, until it reports the
-  new version. (Operator decision, 2026-12-31.)
+  new version. An API restart forgets a switched-off router, so a deploy clears
+  the alert until that router is next online. (Operator decision, 2026-12-31.)
 - **3 hours.** Updates run hourly with up to 600s of jitter, so an online router
   takes a release within about 70 minutes.
 - **`agent_version_number`** is `major*1000000 + minor*1000 + patch`, set by
@@ -447,7 +448,8 @@ stated alongside.
 - **Known limits.** (1) "Newest" is the newest in the fleet, not the newest
   published, so a fleet stuck on one version is not seen. (2) If a release is
   pulled and the fleet rolls back, a router left on the pulled version makes the
-  others read as old. (3) The 14-day subquery grows with fleet size; a recording
+  others read as old. (3) A router whose version is missing or not
+  `X.Y.Z` is not compared; the API logs a warning. (4) The 14-day subquery grows with fleet size; a recording
   rule is tracked in [#2650](https://github.com/wifihaven/wifihaven/issues/2650).
 - Paired panels (per
   [`docs/process/instrumentation.md#metrics-need-a-dashboard`](../process/instrumentation.md#metrics-need-a-dashboard)):

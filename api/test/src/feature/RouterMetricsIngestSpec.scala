@@ -2,7 +2,7 @@ package wifihaven.api.feature
 
 import wifihaven.api.MetricsConfig
 import wifihaven.api.db.*
-import wifihaven.api.metrics.{AppMetrics, RouterMetricsService}
+import wifihaven.api.metrics.{AppMetrics, RouterMetricsService, RouterMetricsServiceLive}
 import wifihaven.api.routes.*
 import wifihaven.shared.*
 import wifihaven.shared.types.*
@@ -379,6 +379,16 @@ object RouterMetricsIngestSpec
           s"""router_id="${rid.value.toString}"""",
           "200",
         ).contains(105.0),
+      )
+    },
+    test("versionNumber orders versions numerically and rejects anything that is not X.Y.Z") {
+      import RouterMetricsServiceLive.versionNumber
+      val ascending = List("0.3.9", "0.3.50", "0.4.0", "1.0.0").flatMap(versionNumber)
+      assertTrue(
+        ascending.size == 4,
+        ascending == ascending.sorted,
+        versionNumber("0.3.50-dev.abc123") == versionNumber("0.3.50"),
+        List("", "unknown", "0.3", "0.3.x").flatMap(versionNumber).isEmpty,
       )
     },
     test("an agent update retires the version the router left: exactly one agent_version reads 1") {
