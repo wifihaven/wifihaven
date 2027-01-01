@@ -404,6 +404,8 @@ object RouterMetricsIngestSpec
             s"""router_id="${id.value}"""",
             s"""version="$version"""",
           )
+        number = (body: String, id: RouterId) =>
+          seriesValue(body, "agent_version_number", s"""router_id="${id.value}"""")
         _      <- post(routes, peerTok, batch(peer, "2026-05-30T09:00:00Z", "0.3.47"))
         _      <- post(routes, tok, batch(rid, "2026-05-30T09:00:00Z", "0.3.47"))
         _      <- post(routes, tok, batch(rid, "2026-05-30T12:00:00Z", "0.3.50"))
@@ -415,6 +417,10 @@ object RouterMetricsIngestSpec
         rolled <- scrape.catchAll(r => r.body.asString.orDie)
       } yield assertTrue(
         value(after, rid, "0.3.50").contains(1.0),
+        // The number orders versions: the upgraded router reads above its peer.
+        number(after, rid).contains(3050.0),
+        number(after, peer).contains(3047.0),
+        number(rolled, rid).contains(3047.0),
         value(after, rid, "0.3.47").contains(0.0),
         // Another router still on the old version is untouched.
         value(after, peer, "0.3.47").contains(1.0),

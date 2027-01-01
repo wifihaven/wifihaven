@@ -903,8 +903,8 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
-      "title": "Routers lagging the fleet (#2646) — expect empty",
-      "description": "The alert W10 expression (infra/grafana/alerting-rules-warning.tf), with $env substituted for the rule's literal env=\"prod\" — otherwise identical, so what the operator sees here is what the rule sees. A row means: this router has never reported a version that some peer is running right now, over a 30d lookback, and it is online now — it missed an update rather than being mid-rollout. Empty is healthy; W10 fires only after the same row persists 24h, so a row appearing here during a release is expected and clears itself. Cross-check every row against the version-distribution panel before acting: a router with no pre-split history (freshly enrolled, or re-enrolled onto a new router_id) is listed here too while a laggard is outstanding, and the box to fix is the one on the OLDER version (known limit 3 on the rule). Fleet-relative by construction: it cannot flag a fleet where EVERY router is stuck on the same old version.",
+      "title": "Hours online on an old agent version (#2646) — expect empty",
+      "description": "The alert W10 expression (infra/grafana/alerting-rules-warning.tf) with $env substituted. One row per router on an old version: the hours it has been online on that version, over the last 14 days, while a newer one was running elsewhere in the fleet. W10 fires above 3 hours. Empty is healthy; a row with a small number right after a release is expected and clears when the router updates. A switched-off router keeps its row until it comes back and updates. Newest means newest in the fleet, so this cannot flag a fleet where every router is stuck on the same version.",
       "type": "table",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 104 },
       "id": 28,
@@ -912,7 +912,7 @@
         "defaults": {
           "color": { "mode": "thresholds" },
           "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "inspect": false },
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }] }
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 3 }] }
         },
         "overrides": []
       },
@@ -925,7 +925,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count by (router_id) (count by (router_id, version) (last_over_time(agent_version{env=\"$env\"}[30d])) and on (router_id) ((agent_version{env=\"$env\"} == 1) and on (router_id) (changes(agent_uptime_seconds{env=\"$env\"}[15m]) > 0)) and on (version) ((agent_version{env=\"$env\"} == 1) and on (router_id) (changes(agent_uptime_seconds{env=\"$env\"}[15m]) > 0))) < on() group_left() count(count by (version) ((agent_version{env=\"$env\"} == 1) and on (router_id) (changes(agent_uptime_seconds{env=\"$env\"}[15m]) > 0)))",
+          "expr": "max by (router_id, version) (count_over_time((((agent_version{env=\"$env\"} == 1) and on (router_id) (agent_version_number{env=\"$env\"} < scalar(max(agent_version_number{env=\"$env\"})))) and on (router_id) (changes(agent_uptime_seconds{env=\"$env\"}[15m]) > 0))[14d:5m]) * 5 / 60 and on (router_id, version) ((agent_version{env=\"$env\"} == 1) and on (router_id) (agent_version_number{env=\"$env\"} < scalar(max(agent_version_number{env=\"$env\"})))))",
           "instant": true,
           "format": "table",
           "legendFormat": "__auto",
@@ -936,9 +936,9 @@
         {
           "id": "organize",
           "options": {
-            "excludeByName": { "Time": true, "Value": true },
-            "indexByName": { "router_id": 0 },
-            "renameByName": { "router_id": "Router" }
+            "excludeByName": { "Time": true },
+            "indexByName": { "router_id": 0, "version": 1, "Value": 2 },
+            "renameByName": { "router_id": "Router", "version": "Version", "Value": "Hours online" }
           }
         }
       ]

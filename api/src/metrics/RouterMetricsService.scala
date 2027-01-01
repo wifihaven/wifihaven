@@ -65,6 +65,21 @@ object RouterMetricsServiceLive {
   /** Info gauge: 1 with the running version as a label, 0 once the router has moved off it. */
   private val AgentVersionGauge = "agent_version"
 
+  /**
+   * `"0.3.50"` → 3050 (`major*1000000 + minor*1000 + patch`), so versions compare as numbers.
+   * Anything after the patch is ignored; an unparseable version yields None.
+   */
+  private[metrics] def versionNumber(version: String): Option[Double] =
+    version match {
+      case s"$major.$minor.$rest" =>
+        for {
+          ma <- major.toIntOption
+          mi <- minor.toIntOption
+          pa <- rest.takeWhile(_.isDigit).toIntOption
+        } yield ma * 1000000.0 + mi * 1000.0 + pa
+      case _                      => None
+    }
+
   /** Stable identity for a series: name + its agent-sent labels (sorted). */
   private[metrics] def seriesKey(name: String, labels: Map[String, String]): String =
     name + labels.toList.sortBy(_._1).map((k, v) => s"$k=$v").mkString("{", ",", "}")
@@ -153,6 +168,11 @@ final class RouterMetricsServiceLive(
         .fromIterable(prev.flatMap(_.version).filterNot(newVersion.contains))
         .map(ls => MetricGuard.gauge(AgentVersionGauge, ls + ("router_id" -> rid), 0.0))
 
+    val versionEffect =
+      Chunk
+        .fromIterable(versionNumber(batch.agentVersion))
+        .map(n => MetricGuard.gauge("agent_version_number", Map("router_id" -> rid), n))
+
     val (newHst, hstEffects) =
       batch.histograms.foldLeft((baseHst, Chunk.empty[UIO[Unit]])) { case ((acc, effs), h) =>
         val key                   = seriesKey(h.name, h.labels)
@@ -160,7 +180,9 @@ final class RouterMetricsServiceLive(
         (acc.updated(key, nowCumulative), effs :+ emit)
       }
 
-    val effect = ZIO.collectAllDiscard(ctrEffects ++ retireVersion ++ gaugeEffects ++ hstEffects)
+    val effect = ZIO.collectAllDiscard(
+      ctrEffects ++ retireVersion ++ gaugeEffects ++ versionEffect ++ hstEffects,
+    )
     val next   = RouterState(batch.agentStartedAt, newCtr, newHst, newVersion)
     (effect, all.updated(batch.routerId, next))
   }

@@ -409,140 +409,49 @@ stated alongside.
 
 **W10. Router stuck on an old agent version**
 ([#2646](https://github.com/wifihaven/wifihaven/issues/2646))
-- Query:
+- Query, where `OLD` (written out in full in the rule) is each router's current
+  version when a peer runs a newer one:
   ```promql
-  count by (router_id) (
-    count by (router_id, version) (last_over_time(agent_version{env="prod"}[30d]))
-      and on (router_id) LIVE
-      and on (version) LIVE
+  # OLD
+  ((agent_version{env="prod"} == 1) and on (router_id)
+    (agent_version_number{env="prod"} < scalar(max(agent_version_number{env="prod"}))))
+
+  max by (router_id, version) (
+    count_over_time(
+      (OLD and on (router_id) (changes(agent_uptime_seconds{env="prod"}[15m]) > 0))[14d:5m]
+    ) * 5 / 60
+    and on (router_id, version) OLD
   )
-    < on() group_left()
-  count(count by (version) (LIVE))
   ```
-  where `LIVE` (written out in full in the rule) is the version each *online*
-  router is running now:
-  ```promql
-  (agent_version{env="prod"} == 1)
-    and on (router_id) (changes(agent_uptime_seconds{env="prod"}[15m]) > 0)
-  ```
-- Fire when the comparison yields any series (`> 0`) **for 24h**.
-- Rationale: a router that stops self-updating looks completely healthy — the
-  agent runs, enforces, reports usage and keeps `last_seen_at` fresh, it just
-  never installs another package. The failure is an *absence*, so nothing
-  surfaced it before this rule. It is not only feature drift: the agent is how
-  security fixes reach the fleet
-  ([#2078](https://github.com/wifihaven/wifihaven/issues/2078)), so a stuck
-  router never receives one. Found live during
-  [#2527](https://github.com/wifihaven/wifihaven/issues/2527)'s prod
-  validation: router `3498967e` sat four days on `0.3.26` while `f04dd490`,
-  same fleet and same release channel, took `0.3.27` within the hour.
-- **Update staleness, not version skew, and no pinned target version.** A
-  hardcoded "current version" in the rule is stale-by-construction — exactly
-  the forgotten-to-bump failure the rule exists to catch. The alternative
-  shape (rank routers by version, alert on anything below the max) needs a
-  semver **ordering**, which Prometheus cannot do on a label string; it would
-  mean emitting a numeric companion gauge
-  (`major*10000 + minor*100 + patch`). Rejected — the signal already exists,
-  and adding a metric purely to encode an ordering the rule does not need is
-  the wrong trade (§2).
-- **How it reads.** `agent_version` is an info gauge (`1` for the version a router
-  last reported, `0` for one it moved off), so a router that upgrades leaves *both* series in the
-  lookback window: the version it left and the version it took. That history is
-  the whole trick. The inner term is the set of versions this router reported
-  in the last 30d intersected with the versions `LIVE` anywhere in the fleet; the right-hand term is how many distinct versions are live fleet-wide.
-  A router fires when some version a peer is running *right now* is one it has
-  never run. That history is also what stands in for a version ordering: a
-  rollout leader is not flagged because it ran the old version earlier in the
-  window and still intersects it. Note precisely what that rests on — the
-  leader's **remembered history**, not any property of the version numbers. A
-  router with no pre-split history is not protected by it (limit 3 below). The
-  intersection (rather than a plain count-vs-count) matters — a laggard that
-  upgraded once early in the window and then froze has two versions in history,
-  and a bare cardinality comparison would miss it.
-- **Why `LIVE` has two filters.** `== 1`: without it, every version a router has
-  passed through counts as live until the API restarts, so a router that skips a
-  release fires while running the newest version (the 2026-12-31 false alarm).
-  `changes(agent_uptime_seconds[15m]) > 0`: the API keeps exporting the last
-  gauges of a router that is switched off, and a parked travel router is offline,
-  not stuck. Uptime climbs on every 60s push, so a flat one means nobody is there.
-- **`for: 24h`.** Updates run from an hourly jittered cron
-  (`0 * * * * /usr/sbin/wifihaven-update --jitter`, `openwrt/Makefile:175`)
-  whose jitter is capped at `WIFIHAVEN_UPDATE_JITTER_MAX`, default 600s
-  (`openwrt/files/usr/sbin/wifihaven-update:63`), so worst-case rollout skew is
-  ~70 min. A day of grace is an order of magnitude past that and still catches
-  "stopped forever", which is the condition being detected. A rule that pages on
-  every release trains the operator to ignore the one signal that matters.
-  Verified against prod Prometheus: the expression went true ~1h after `0.3.27`
-  shipped (release `createdAt` 2026-08-05T15:07:17Z) and stayed continuously
-  true, with no gaps, for 3.5 days for `3498967e` only — until that router
-  finally took `0.3.27` on 2026-08-09 and it went empty again. Both edges of the
-  real incident, which is the validation.
-- **Cardinality.** `agent_version` carries `router_id`, per-router and so
-  unbounded in principle. It sits outside the bounded-label-enum rule in
-  [`docs/process/instrumentation.md`](../process/instrumentation.md) because
-  the label is agent-pushed rather than server-derived, and the metric predates
-  this rule (`api/src/metrics/Metrics.scala` allowlists
-  `version`/`router_id`/`installation_id`). Fine at the current fleet size; the
-  note exists so it reads as a considered exception at 500 routers, not an
-  oversight.
-- **No-data is the healthy state**, so `no_data_state = OK` is *required* here,
-  not merely inherited from the group template: a comparison filter returns
-  nothing when no router is lagging, and any other setting would fire
-  continuously. The cost is that W10 also reads healthy if `agent_version` stops
-  being emitted fleet-wide, and that gap is real — **C7 and C4 do not cover it.**
-  C7 (`agent_connected_routers < 1`) is computed from `routers.last_seen_at`,
-  which the metrics-batch path never writes: `routerRepo.touch` is called from
-  the snapshot poll (`api/src/routes/RouterRoutes.scala:85`), usage/event ingest
-  (`api/src/routes/RouterIngestService.scala:92,154`) and the ws heartbeat
-  (`api/src/routes/RouterWsRoutes.scala:306`), not from `RouterMetricsRoutes`, so
-  an agent that keeps polling policy while its metrics push dies still reads
-  connected. C4 (`router_metrics_batches_total` success ratio) is a ratio, and a
-  *total* stop leaves nothing to divide — empty or NaN, either way it lands in
-  no-data → OK; it catches a degraded ingest, not a silent one. That leaves "metrics stop while the agent looks alive"
-  uncovered, with W10 itself silently off — the
-  [#2546](https://github.com/wifihaven/wifihaven/issues/2546) shape. Fixing it
-  wants a separate `absent(agent_version)` liveness rule, tracked in
-  [#2654](https://github.com/wifihaven/wifihaven/issues/2654).
-  **W14 below now covers most of that slice** — it compares the reporting-router
-  count against the connected-router count, so a router that goes silent while
-  holding a websocket fires there even though W10 is blind to it, and the
-  `or vector(0)` arm catches the fleet-wide stop too. What W14 does *not* cover
-  is a fleet whose routers all lose their sockets at the same moment they stop
-  reporting, which is what leaves #2654 open.
-- **Query cost — the one axis that does not scale**, and a different axis from
-  the cardinality note above. The scrape interval is 30s
-  (`deploy/alloy/config.alloy`), so a `[30d]` lookback fetches ~86,400 samples
-  per series per evaluation on a 60s group interval; every other rule in the
-  file uses `window_s` between 300 and 3600. Fine today, ~43M samples per
-  evaluation at 500 routers, and a query rejected on a sample limit lands in
-  `exec_err_state = "Error"` — visible but *not* notifying, so the detector goes
-  dark exactly when it is most needed. The lookback is not free to shorten (it
-  is what keeps the leader's memory of the superseded version alive), so the fix
-  is a recording rule, tracked in
-  [#2650](https://github.com/wifihaven/wifihaven/issues/2650).
-- **Known limits, all four accepted.** (4) Only online routers are compared, so a
-  router that is never online for 24h in a row cannot hold the rule true for its
-  `for`; and if such a router is the *only* one on the newer version, a stuck peer
-  is not flagged either, because the timer resets whenever it goes offline. (1) Fleet-relative, so it cannot detect
-  a fleet where *every* router is stuck on the same old version — closing that
-  needs a comparison against the published release rather than against peers.
-  (2) If a split persists past the 30d lookback, the healthy router's memory of
-  the old version ages out and it flags too; noisy, but only after a month of
-  an unfixed W10, and it clears when the laggard catches up.
-  (3) A router with **no pre-split history** flags while a laggard is
-  outstanding: a newly enrolled household, or a box re-enrolled onto a fresh
-  `router_id`, has only its current version in the window and so cannot
-  intersect the laggard's. Structurally the same position as limit (2), just
-  immediately rather than after 30d. Accepted because it is strictly downstream
-  of an already-firing, already-unhandled W10 — the laggard must have been
-  lagging 24h+ for the new router to have anything to miss — and it clears when
-  that laggard is fixed. It does mean the first notification after onboarding a
-  household during an unresolved lag names the *newest* box on the fleet, so the
-  rule's summary tells the operator to check the version-distribution panel
-  before running the runbook.
+- Fire when a router has been **online for more than 3 hours in total** on its
+  current version while a newer one was running in the fleet (`for: 10m`).
+- Rationale: a router that stops self-updating looks completely healthy. It runs,
+  enforces and reports, and never installs another package, including security
+  fixes ([#2078](https://github.com/wifihaven/wifihaven/issues/2078)).
+- **Online hours, not an unbroken `for`.** A car router is only online for a drive
+  at a time, so a condition that must hold for a day never fires for it. Hours add
+  up over 14 days, and restart whenever the router changes version. Once over the
+  line the alert stays on while the router is switched off, until it reports the
+  new version. (Operator decision, 2026-12-31.)
+- **3 hours.** Updates run hourly with up to 600s of jitter, so an online router
+  takes a release within about 70 minutes.
+- **`agent_version_number`** is `major*1000000 + minor*1000 + patch`, set by
+  `RouterMetricsService` from the version each router reports. Prometheus cannot
+  order version strings. The first form of this rule avoided the extra gauge by
+  comparing which versions each router had ever run, and it fired falsely on
+  2026-12-31 for a router that had skipped a release and was on the newest one.
+- **No-data is the healthy state**, so `no_data_state = OK` is required. A router
+  that stops pushing metrics is W14's job; a fleet whose routers all lose their
+  sockets at the moment they stop reporting is still uncovered
+  ([#2654](https://github.com/wifihaven/wifihaven/issues/2654)).
+- **Known limits.** (1) "Newest" is the newest in the fleet, not the newest
+  published, so a fleet stuck on one version is not seen. (2) If a release is
+  pulled and the fleet rolls back, a router left on the pulled version makes the
+  others read as old. (3) The 14-day subquery grows with fleet size; a recording
+  rule is tracked in [#2650](https://github.com/wifihaven/wifihaven/issues/2650).
 - Paired panels (per
   [`docs/process/instrumentation.md#metrics-need-a-dashboard`](../process/instrumentation.md#metrics-need-a-dashboard)):
-  "Fleet agent-version distribution" and "Routers lagging the fleet
+  "Fleet agent-version distribution" and "Hours online on an old agent version
   (expect empty)", the latter running the rule's own expression, on the
   router-fleet dashboard.
 
@@ -649,8 +558,8 @@ the same failure and neither subsumes the other.
   )
   ```
 - `gt = 0`, `for = 6h`.
-- **The gap W10 cannot see.** Every term on both sides of W10's comparison is
-  derived from `agent_version`, a series that exists only for a router that is
+- **The gap W10 cannot see.** W10 compares the version each router reports
+  against the highest in the fleet, using gauges that exist only for a router that is
   *pushing*. A router that stops pushing does not become a laggard in W10's
   eyes — it drops out of the comparison entirely and W10 goes quiet, for
   precisely the box it was written to protect. Live on prod 2026-08-15:
@@ -771,9 +680,7 @@ the same failure and neither subsumes the other.
   restart, reboot, agent upgrade or scrape gap reaches it, and it would have
   fired **once** in that fortnight, on the
   17.25h event — the genuine failure. Shorter pages on the 0.83h dip. Longer
-  (W10's 24h) misses the 17.25h outage entirely, and that difference is the
-  point: W10 detects "stopped updating forever", a days-scale fact, while this
-  detects "stopped talking", where six hours of silence from a box holding a
+  (24h) misses the 17.25h outage entirely. This detects "stopped talking", where six hours of silence from a box holding a
   socket open is already anomalous.
 - **Query cost.** Unlike W10 there is no range selector at all — two instant
   gauge reads per evaluation — so `window_s` takes the file minimum and
@@ -826,7 +733,7 @@ condition that removal is contingent on.
     router that loses its socket **lowers** that reference, so the comparison
     stays balanced and W14 goes quiet — the inversion its own block documents,
     and the gap already recorded in §8 below.
-  - **W10** keys off `agent_version`, a never-cleared info gauge that per #2646
+  - **W10** keys off `agent_version`, an info gauge that keeps its last value when a router goes away; per #2646
     is not a health signal at all, and says nothing about the socket.
 - **The signal rides a transport that survives the failure it reports.** This is
   the crux. #2736 removed the REST snapshot poll and the REST usage/events
